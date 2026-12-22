@@ -1,0 +1,34 @@
+# Ride a bike through Kendall Square
+
+Fly over Cambridge, land on a bike and ride anywhere around Kendall Square. Modelled on
+[Ride a bike through New York](https://bikenyc.netlify.app); the code and art here are new, the map is Kendall's own.
+
+    npm install
+    npm run dev      # play
+    npm run build    # makes dist/, ready for any static host
+
+## The map
+
+`public/data/kendall.json` is made from open data and is checked in. To make it again:
+
+    npm run fetch    # downloads into data/raw (not checked in)
+    python3 -m venv data/raw/venv && data/raw/venv/bin/pip install shapely numpy
+    data/raw/venv/bin/python tools/build_map.py
+
+It covers Mass Ave to Charles Circle and the Boston shore to O'Brien Highway. The box and the list of places
+to fly to are near the top and the end of `tools/build_map.py`.
+
+- Streets, building parts, trees, signals, docks: © OpenStreetMap contributors, ODbL 1.0. The map file is offered under the same licence.
+- Kerbs, sidewalks, building heights, street trees: City of Cambridge GIS, PDDL 1.0.
+
+## Code
+
+| File | What it does |
+| --- | --- |
+| `src/map.js` | reads the map; walls, streets and floor for everything else |
+| `src/city.js` | ground, water, buildings, paint |
+| `src/street.js` | trees, lamps, signals, parked cars, docks, the Red Line |
+| `src/traffic.js` | moving cars and people |
+| `src/bike.js` | riding, collisions, the view |
+| `src/sky.js`, `src/sound.js`, `src/shapes.js` | light, sound, models |
+| `src/main.js` | the overview, controls and main loop |

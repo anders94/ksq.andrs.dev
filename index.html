@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#b9c6d2">
+<title>Ride a bike through Kendall Square</title>
+<meta name="description" content="Fly over Cambridge, land on a bike and ride anywhere around Kendall Square, right in your browser.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🚲</text></svg>">
+<link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+<canvas id="view" tabindex="0" aria-label="The streets of Kendall Square"></canvas>
+<div id="labels"></div>
+<div id="ui">
+  <header id="title"><h1>Ride a bike through Kendall Square</h1><p id="how"></p></header>
+  <div id="street" aria-live="polite"></div>
+  <canvas id="mini" width="320" height="320" aria-hidden="true"></canvas>
+  <nav id="bar">
+    <button data-do="map"><kbd>M</kbd> Map</button><button data-do="view"><kbd>C</kbd> View</button><button data-do="time"><kbd>T</kbd> Time</button><button data-do="bell"><kbd>Q</kbd> Bell</button><button data-do="hop"><kbd>Space</kbd> Hop</button><button data-do="sound"><kbd>N</kbd> Sound</button><button data-do="credits">Credits</button>
+  </nav>
+  <div id="toast" role="status"></div>
+</div>
+<div id="cover" role="status"><span>Building the streets</span></div>
+<dialog id="credits">
+  <h2>Credits</h2>
+  <p>Streets, building parts, trees, signals and docks: © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>, ODbL 1.0. The map file made from it for this game is offered under the same licence.</p>
+  <p>Kerbs, sidewalks, building heights and street trees: <a href="https://github.com/cambridgegis/cambridgegis_data" target="_blank" rel="noopener">City of Cambridge GIS</a>, PDDL 1.0.</p>
+  <p>Drawn with <a href="https://threejs.org" target="_blank" rel="noopener">three.js</a>, MIT licence. Modelled on <a href="https://bikenyc.netlify.app" target="_blank" rel="noopener">Ride a bike through New York</a>; none of its code or art is used here.</p>
+  <p>The ground is flat, façades are guessed from height and material, and the records are a few years old in places: not a guide for finding your way. Not affiliated with anyone named on the map.</p>
+  <form method="dialog"><button>Close</button></form>
+</dialog>
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>
