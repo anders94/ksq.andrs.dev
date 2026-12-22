@@ -204,6 +204,7 @@ export function facade() {
         vec3 c = mix(vec3(.62, .57, .49), vec3(.42, .5, .55), h21(vec2(seed, 3.1)));
         if (d == t.y) c = ray.y > 0. ? vec3(.8) + step(.7, fract(a.z * .5)) * step(abs(a.x / size.x - .5), .3) * 1.6 : vec3(.25, .2, .16);
         else if (d == t.z) c *= .6 + .6 * step(.5, h21(floor(a.xy * vec2(1.3, 1.1)) + seed));
+        if (vLook.x > 5.5 && d == t.z) { vec2 g = a.xy * vec2(3.4, 2.4), s = fract(g); c = mix(vec3(.3, .22, .15), .3 + .7 * vec3(h21(floor(g) + seed), h21(floor(g) + seed + 7.), h21(floor(g) + seed + 13.)), step(.12, s.x) * step(.14, s.y) * step(.3, h21(floor(g) + 3.)) * step(a.y, 2.3)); }
         return c * (1.1 - a.z * .13);
       }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
@@ -221,13 +222,14 @@ export function facade() {
           // Rain has drawn soot down the walls.
           diffuseColor.rgb *= (.84 + wear * .28) * (1. - .16 * smoothstep(.55, .9, vn(vec2(u * 2.3 + seed, y * .16))) * step(st, 4.5));
           vec4 o = st < .5 ? vec4(.32, .68, .26, .78) : st < 1.5 ? vec4(.26, .74, .24, .8) : st < 2.5 ? vec4(.2, .8, .16, .84) : st < 3.5 ? vec4(.03, .97, .04, .8) : st < 4.5 ? vec4(.1, .9, .3, .84) : vec4(.05, .95, .24, .92);
-          float shop = base * step(.5, st) * step(.35, h21(vec2(seed, 7.))); if (shop > .5) o = vec4(.06, .94, .13, .82);
+          float shop = base * step(.5, st) * step(.35, h21(vec2(seed, 7.))) * step(fract(seed), .25); if (shop > .5) o = vec4(.06, .94, .13, .82);
+          if (st > 5.5) { shop = 1.; o = vec4(.035, .965, .02, .98); } // a shop's own front
           float has = step(.1, size.x) * (1. - step(.5, base) * step(st, .5) * step(.86, h21(id + seed))) * step(vLook.z, 1.5) * step(-.001, c.y);
           glass = span(f.x, o.x, o.y, w.x) * span(f.y, o.z, o.w, w.y) * has;
           float edge = span(f.x, o.x - .07 / max(size.x, .1), o.y + .07 / max(size.x, .1), w.x) * span(f.y, o.z - .09 / size.y, o.w + .07 / size.y, w.y) * has;
           diffuseColor.rgb = mix(diffuseColor.rgb, st < 1.5 ? vec3(.62, .6, .55) : diffuseColor.rgb * .55, (edge - glass) * .8);
           // Bars between the panes.
-          float mid = st < 2.5 ? max(1. - smoothstep(.0, .03 + w.y, abs(f.y - (o.z + o.w) * .5)), 0.) : 1. - smoothstep(.0, .015 + w.x, abs(f.x - .5));
+          float mid = st > 5.5 ? 0. : st < 2.5 ? max(1. - smoothstep(.0, .03 + w.y, abs(f.y - (o.z + o.w) * .5)), 0.) : 1. - smoothstep(.0, .015 + w.x, abs(f.x - .5));
           float bar = glass * mid * .85 * (1. - smoothstep(.05, .3, px)); diffuseColor.rgb = mix(diffuseColor.rgb, st < 1.5 ? vec3(.5, .48, .44) : vec3(.16, .17, .18), bar); glass -= bar;
           float r = h21(id + seed), on = step(1. - (.12 + uNight * .38 + shop * .5), r);
           vec3 t = normalize(cross(vec3(0, 1, 0), vN)), v = normalize(vAt - cameraPosition), ray = vec3(-dot(v, t), v.y, -dot(v, vN));
@@ -235,7 +237,7 @@ export function facade() {
           // The top and one side of the opening throw a shadow on the pane.
           float shade = smoothstep(0., .1, o.w - f.y) * .5 + .5;
           float blind = step(.6, h21(id * 1.7 + seed)) * step(o.w - (o.w - o.z) * .45 * h21(id * 2.3 + seed), f.y) * (1. - shop);
-          inside = mix(rm * (.055 + .1 * on), vec3(.4, .38, .34) * .5, blind) * shade;
+          inside = mix(rm * (.055 + .1 * on + .1 * step(5.5, st) * on), vec3(.4, .38, .34) * .5, blind) * shade;
           lampy = on * glass * (.05 + uNight) * (1. - blind * .6);
           vec3 tint = st > 2.5 && st < 3.5 ? vec3(.05, .085, .1) : vec3(.03, .035, .04);
           inside += tint * .5;
@@ -266,6 +268,7 @@ export function buildings(map) {
     const [x, z] = b.r[0][0], key = `${Math.floor(x / size)},${Math.floor(z / size)}`;
     if (!tiles.has(key)) tiles.set(key, new Heap(['cell', 4], ['look', 3]));
     const heap = tiles.get(key), rand = rng(b.d + 1), pal = WALLS[b.s];
+    { let a = 0; const r = b.r[0]; r.forEach(([p, q], i) => { const [u, v] = r[(i + 1) % r.length]; a += p * v - u * q; }); b.k = b.d % 97 + (Math.abs(a) < 840 && b.h < 17 ? .5 : 0); } // a half says: a house, with no shop windows
     col.set(b.c ?? pal[Math.floor(rand() * pal.length)]); if (b.c !== undefined) { const h = col.getHSL({}); col.setHSL(h.h, h.s * .7, Math.min(.72, h.l)); } else col.offsetHSL(0, 0, (rand() - .5) * .06);
     top.set(b.t ?? [0x6d6b67, 0x8b8a86, 0xb1b0ab, 0x55534f][Math.floor(rand() * 4)]);
     if (b.f) { modelled(heap, b, col, top); continue; }
@@ -273,7 +276,7 @@ export function buildings(map) {
     const floors = Math.max(1, Math.round((high - b.l) / FLOOR[b.s])), fh = (high - b.l) / floors;
     for (const r of b.r) for (let i = 0; i < r.length; i++) {
       const [ax, az] = r[i], [bx, bz] = r[(i + 1) % r.length], d = Math.hypot(bx - ax, bz - az); if (d < .05) continue;
-      const nx = (bz - az) / d, nz = -(bx - ax) / d, n = d < 1.3 ? 0 : Math.max(1, Math.round(d / BAY[b.s])), bw = n ? d / n : 0, look = [b.s, b.d % 97, lift];
+      const nx = (bz - az) / d, nz = -(bx - ax) / d, n = d < 1.3 ? 0 : Math.max(1, Math.round(d / BAY[b.s])), bw = n ? d / n : 0, look = [b.s, b.k, lift];
       heap.quad(heap.v(bx, b.l, bz, nx, 0, nz, col, [n, 0, bw, fh], look), heap.v(ax, b.l, az, nx, 0, nz, col, [0, 0, bw, fh], look),
         heap.v(ax, high, az, nx, 0, nz, col, [0, floors, bw, fh], look), heap.v(bx, high, bz, nx, 0, nz, col, [n, floors, bw, fh], look));
     }
@@ -320,14 +323,14 @@ function modelled(heap, b, col, top) {
     const ux = -n.z, uz = n.x, us = ring.map(p => p[0] * ux + p[2] * uz), u0 = Math.min(...us), wide = Math.max(...us) - u0, y0 = Math.min(...ring.map(p => p[1])), y1 = Math.max(...ring.map(p => p[1])); if (wide < .02 || y1 - y0 < .02) continue;
     const bays = Math.max(1, Math.round(wide / BAY[b.s])), bw = wide / bays, cell = p => [(p[0] * ux + p[2] * uz - u0) / bw, p[1] / fh, bw, fh];
     // Machine rooms, parapets and slivers have no windows; nor do floors that the roof below or above would cut through.
-    const machine = y0 > b.h - 2 && y1 - y0 < 7, lo = Math.ceil((y0 - .3) / fh) * fh, hi = Math.floor((y1 + .4) / fh) * fh, blank = [b.s === 3 || b.s === 5 ? 5 : b.s, b.d % 97, 2];
+    const machine = y0 > b.h - 2 && y1 - y0 < 7, lo = Math.ceil((y0 - .3) / fh) * fh, hi = Math.floor((y1 + .4) / fh) * fh, blank = [b.s === 3 || b.s === 5 ? 5 : b.s, b.k, 2];
     if (!machine && wide > 1.3 && !holes.length && hi - lo < fh * .9 && y1 - y0 > 3) { // too short for the building's own floors: it gets some that fit
-      const k = Math.max(1, Math.round((y1 - y0) / fh)), own = (y1 - y0) / k, from = y0 < 1 ? 0 : 1; put(ring, [], n, col, p => [(p[0] * ux + p[2] * uz - u0) / bw, (p[1] - y0) / own + from, bw, own], [b.s, b.d % 97, lift]); continue;
+      const k = Math.max(1, Math.round((y1 - y0) / fh)), own = (y1 - y0) / k, from = y0 < 1 ? 0 : 1; put(ring, [], n, col, p => [(p[0] * ux + p[2] * uz - u0) / bw, (p[1] - y0) / own + from, bw, own], [b.s, b.k, lift]); continue;
     }
-    if (machine || wide < 1.3 || hi - lo < fh * .9 || holes.length) { put(ring, holes, n, machine ? plant : col, cell, machine ? [5, b.d % 97, 2] : blank); continue; }
-    if (b.s === 3 || b.s === 5) { put(ring, [], n, col, cell, [b.s, b.d % 97, lift]); continue; } // a glass skin runs on through
+    if (machine || wide < 1.3 || hi - lo < fh * .9 || holes.length) { put(ring, holes, n, machine ? plant : col, cell, machine ? [5, b.k, 2] : blank); continue; }
+    if (b.s === 3 || b.s === 5) { put(ring, [], n, col, cell, [b.s, b.k, lift]); continue; } // a glass skin runs on through
     const rest = [[cut(ring, lo, false), y0 < lo - .02], [cut(ring, hi, true), y1 > hi + .02]]; for (const [r, on] of rest) if (on && r.length > 2) put(r, [], n, col, cell, blank);
-    const mid = cut(cut(ring, lo, true), hi, false); if (mid.length > 2) put(mid, [], n, col, cell, [b.s, b.d % 97, lift]);
+    const mid = cut(cut(ring, lo, true), hi, false); if (mid.length > 2) put(mid, [], n, col, cell, [b.s, b.k, lift]);
   }
 }
 

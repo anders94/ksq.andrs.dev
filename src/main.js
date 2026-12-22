@@ -4,6 +4,7 @@ import { Sky, shared } from './sky.js';
 import { ground, water, buildings, paint } from './city.js';
 import { Bridges } from './bridges.js';
 import { landmarks } from './landmarks.js';
+import { Shops } from './shops.js';
 import { Street } from './street.js';
 import { Traffic } from './traffic.js';
 import { Bike } from './bike.js';
@@ -19,7 +20,7 @@ async function begin() {
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(62, 1, .06, 9000), map = await loadMap(); await breath();
   surfaces(map); await breath(); const sky = new Sky(renderer, scene), mirror = new Mirror(renderer, scene, touch ? 128 : 256); const land_ = ground(map), haze = () => land_.userData.haze.color.copy(scene.fog.color); haze(); scene.add(land_, water(map), paint(map)); const bridges = new Bridges(map, scene, land_.userData.mat); await breath();
   const town = buildings(map); scene.add(town, landmarks(map, town.userData.mat)); await breath();
-  const street = new Street(map, scene), traffic = new Traffic(map, street, scene, touch ? 34 : 64, touch ? 70 : 140), bike = new Bike(map, scene), sound = new Sound(); street.posts = bridges.posts;
+  const street = new Street(map, scene), traffic = new Traffic(map, street, scene, touch ? 34 : 64, touch ? 70 : 140), bike = new Bike(map, scene), sound = new Sound(); const shops = new Shops(map, scene, town.userData.mat, street); street.posts = [...bridges.posts, ...shops.posts];
 
   // ---------------------------------------------------------------- state
   let mode = 'map', t = 0, fly = null, name = '', toastTimer; const keys = new Set(), eye = { x: 60, z: 140, far: 1250, turn: -.35, tip: .82 }, been = new Set(JSON.parse(localStorage.getItem('been') ?? '[]')), hold = { on: false, x: 0, y: 0 }, stick = { go: 0, turn: 0 };
@@ -128,6 +129,6 @@ async function begin() {
   };
   show('map'); overlook(); street.update(new THREE.Vector3(eye.x, 0, eye.z), 0, 0, true); draw(0); $('#cover').classList.add('gone');
   renderer.setAnimationLoop(frame);
-  if (import.meta.env.DEV) window.game = { mirror, map, bridges, bike, sky, traffic, street, eye, camera, renderer, scene, keys, act, land, step, draw, get mode() { return mode; } };
+  if (import.meta.env.DEV) window.game = { shops, mirror, map, bridges, bike, sky, traffic, street, eye, camera, renderer, scene, keys, act, land, step, draw, get mode() { return mode; } };
 }
 begin().catch(e => { console.error(e); $('#cover span').textContent = navigator.onLine === false ? 'You seem to be offline.' : `The streets could not be built: ${e.message}`; });

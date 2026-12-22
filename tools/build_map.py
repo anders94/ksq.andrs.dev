@@ -566,6 +566,83 @@ for e in ground:
 stops = [[round(v, 1) for v in xz(e['lon'], e['lat'])] for e in ground if e['type'] == 'node' and e['tags'].get('railway') == 'subway_entrance']
 
 # ---------------------------------------------------------------- places to fly to
+# ---------------------------------------------------------------- shops and doors
+def ground_floors():
+    wet = water.buffer(0); shapely.prepare(wet)
+    def outside(b):
+        """The straight stretches of a building's wall that reach the ground with open air before them: a, b, the way out."""
+        g = max(polys(b.g), key=lambda q: q.area).simplify(.15); g = shapely.geometry.polygon.orient(g); c = list(g.exterior.coords); feet = None
+        if hasattr(b, 'faces'):
+            feet = shapely.multilinestrings([LineString([(p[0], p[2]) for p in f[1]]) for f in b.faces if f[0] and min(p[1] for p in f[1]) < .5 and max(p[1] for p in f[1]) > 3])
+        for p, q in zip(c, c[1:]):
+            l = math.dist(p, q)
+            if l < 1.8: continue
+            n = ((q[1] - p[1]) / l, -(q[0] - p[0]) / l)
+            if g.contains(Point((p[0] + q[0]) / 2 + n[0] * .3, (p[1] + q[1]) / 2 + n[1] * .3)): n = (-n[0], -n[1])
+            if feet is not None and (feet.is_empty or np.mean(shapely.distance(feet, shapely.points(np.linspace(p, q, 14))) < .3) < .92): continue
+            yield p, q, l, n
+    def clear(p, q, n, u0, u1, far=1.3):
+        """Whether nothing is built before this stretch, nor is it over water."""
+        l = math.dist(p, q)
+        for u in (u0 + .3, (u0 + u1) / 2, u1 - .3):
+            o = Point(p[0] + (q[0] - p[0]) * u / l + n[0] * far, p[1] + (q[1] - p[1]) * u / l + n[1] * far)
+            if solid.contains(o) or wet.contains(o) or not BOX.contains(o): return False
+        return True
+    def street_off(x, z): p = Point(x, z); return p.distance(edges[et.nearest(p)].l)
+    low_ones = [b for b in kept if getattr(b, 'low', 0) < 1 and b.t.get('name') not in BYHAND and b.top > 3.6]
+    lt = STRtree([b.g for b in low_ones]); walls_of, taken_up, served = {}, defaultdict(list), set()
+    def walls(k):
+        if k not in walls_of: walls_of[k] = list(outside(low_ones[k]))
+        return walls_of[k]
+    def free(k, i, u0, u1): return all(u1 < a or u0 > b for a, b in taken_up[k, i])
+    def spot(x, z, wide, reach, least):
+        """The best stretch of wall for something at x, z: near it, and near a street."""
+        best = None
+        for k in lt.query(Point(x, z).buffer(reach)):
+            for i, (p, q, l, n) in enumerate(walls(k)):
+                w = min(wide, l - .5)
+                if w < least: continue
+                u = max(w / 2 + .25, min(l - w / 2 - .25, ((x - p[0]) * (q[0] - p[0]) + (z - p[1]) * (q[1] - p[1])) / l))
+                for v in (u, u + w + .3, u - w - .3, u + 2 * w + .6, u - 2 * w - .6):
+                    if v < w / 2 + .2 or v > l - w / 2 - .2 or not free(k, i, v - w / 2, v + w / 2): continue
+                    at = (p[0] + (q[0] - p[0]) * v / l, p[1] + (q[1] - p[1]) * v / l); d = math.dist(at, (x, z))
+                    if d > reach or (best and d + .5 * min(40, street_off(at[0] + n[0] * 2, at[1] + n[1] * 2)) >= best[0]) or not clear(p, q, n, v - w / 2, v + w / 2): continue
+                    best = (d + .5 * min(40, street_off(at[0] + n[0] * 2, at[1] + n[1] * 2)), k, i, v, w, at, n)
+        return best
+    SHOP = {'restaurant': (0, 10), 'cafe': (1, 8), 'fast_food': (1, 7), 'ice_cream': (1, 6), 'bakery': (1, 7), 'bar': (2, 8), 'pub': (2, 9), 'bank': (3, 9), 'pharmacy': (3, 9), 'supermarket': (3, 14), 'hotel': (4, 8), 'museum': (4, 9), 'cinema': (4, 9), 'fitness_centre': (3, 9), 'gallery': (3, 7), 'post_office': (3, 7), 'dentist': (3, 6)}
+    shops, seen_names, dropped = [], [], Counter()
+    for e in sorted(load('osm_shops.json')['elements'], key=lambda e: e['id']):
+        t = e['tags']; n = t.get('name'); kind = t.get('amenity') or t.get('shop') or t.get('tourism') or t.get('leisure')
+        if not n or 'entrance' in t or kind in ('library', 'theatre', 'clinic', 'childcare', 'vacant', 'parking_entrance', 'loading_dock', None): continue
+        if t.get('level') and not {'0', '1'} & set(t['level'].split(';')): dropped['upstairs'] += 1; continue
+        b = e.get('bounds'); x, z = xz(e['lon'], e['lat']) if 'lat' in e else xz((b['minlon'] + b['maxlon']) / 2, (b['minlat'] + b['maxlat']) / 2)
+        if not BOX.contains(Point(x, z)) or any(m == n[:8] and math.dist((x, z), o) < 60 for m, o in seen_names): continue
+        look, wide = SHOP.get(kind, (3, 7)); s = spot(x, z, wide, 40 if 'lat' not in e or look == 4 else 17, 3.4)
+        if not s: dropped['no wall near'] += 1; continue
+        _, k, i, v, w, at, out = s; taken_up[k, i].append((v - w / 2 - .15, v + w / 2 + .15)); seen_names.append((n[:8], (x, z))); served.add(k)
+        shops.append([round(at[0], 2), round(at[1], 2), round(math.atan2(out[1], out[0]), 3), round(w, 1), look, n])
+    # Doors: 1 a glass one with a canopy, 0 the front door of a house with its steps.
+    doors = []
+    def door(k, i, v, w, at, out, kind): taken_up[k, i].append((v - w / 2, v + w / 2)); served.add(k); doors.append([round(at[0], 2), round(at[1], 2), round(math.atan2(out[1], out[0]), 3), kind])
+    for e in load('osm_shops.json')['elements']:
+        if e['tags'].get('entrance') not in ('yes', 'main', 'shop', 'secondary', 'home') or 'lat' not in e: continue
+        s = spot(*xz(e['lon'], e['lat']), 2.8, 5, 2)
+        if s: door(*s[1:], 0 if low_ones[s[1]].g.area < 260 else 1)
+    mapped = len(doors)
+    for k, b in enumerate(low_ones):
+        if k in served or b.g.area < 38 or b.t.get('building') in ('garage', 'garages', 'shed', 'industrial', 'parking'): continue
+        house, best = b.g.area < 420 and b.top < 17, None
+        for i, (p, q, l, n) in enumerate(walls(k)):
+            w = 2.2 if house else 3
+            if l < w + .4: continue
+            v = l * (.27 if int(p[0] * 7 + p[1] * 3) % 2 else .73) if house and l > 5.5 else l / 2; v = max(w / 2 + .1, min(l - w / 2 - .1, v)); at = (p[0] + (q[0] - p[0]) * v / l, p[1] + (q[1] - p[1]) * v / l)
+            near, far = street_off(at[0] + n[0] * 2, at[1] + n[1] * 2), street_off(*at)
+            if near < 32 and near < far - 1.2 and (not best or near - min(l, 12) * .2 < best[0]) and clear(p, q, n, v - w / 2, v + w / 2): best = (near - min(l, 12) * .2, k, i, v, w, at, n)
+        if best: door(*best[1:], 0 if house else 1)
+    say('shops', len(shops), dict(dropped), 'doors mapped', mapped, 'and guessed', len(doors) - mapped)
+    return shops, doors
+shops, doors = ground_floors()
+
 PLACES = [  # name on the map, a line about it, OSM building name or [lat, lon]
     ('Kendall Square', 'Main Street, over the Red Line', [42.36245, -71.0862]),
     ('Stata Center', 'Frank Gehry, 2004', '32 Stata Center'), ('Great Dome', 'Killian Court and the Infinite Corridor', 'Great Dome'),
@@ -606,7 +683,7 @@ out = {'unit': UNIT, 'box': [round(v, 1) for v in BOX.bounds], 'names': names,
        'nodes': [[round(v, 1) for v in p] for p in nodes],
        'edges': [[x.a, x.b, called(x.t.get('name')), int(x.one), round(num(x.t.get('lanes'), 1 if x.one else 2)), round(float(x.R), 1), round(float(x.L), 1),
                   list(MOTOR).index(x.t['highway']), enc(x.l.coords), x.up] for x in edges],
-       'signals': signals, 'zebra': [enc(l.coords) for l in zebra], 'paint': paint, 'trees': wood, 'walks': walks, 'docks': docks, 'stops': stops, 'places': places}
+       'signals': signals, 'zebra': [enc(l.coords) for l in zebra], 'paint': paint, 'trees': wood, 'walks': walks, 'docks': docks, 'shops': shops, 'doors': np.rint(np.array(doors) * [UNIT, UNIT, 100, 1]).astype(int).ravel().tolist(), 'stops': stops, 'places': places}
 os.makedirs(os.path.dirname(OUT), exist_ok=True)
 with open(OUT, 'w') as f: json.dump(out, f, separators=(',', ':'))
 say('done', os.path.getsize(OUT) // 1024, 'KB')

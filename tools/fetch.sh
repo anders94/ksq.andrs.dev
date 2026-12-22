@@ -24,6 +24,8 @@ done
 # Two at a time is what the public Overpass server allows one address.
 osm osm_built.json "way[building]($BOX);relation[building]($BOX);way[\"building:part\"]($BOX);" &
 osm osm_ground.json "way[highway]($BOX);way[railway]($BOX);way[natural=water]($BOX);relation[natural=water]($BOX);way[leisure]($BOX);way[landuse]($BOX);node[natural=tree]($BOX);node[highway=traffic_signals]($BOX);node[railway]($BOX);node[amenity=bicycle_rental]($BOX);" &
+# Shops, places to eat and doors, for the ground floors.
+osm osm_shops.json "nwr[shop][name]($BOX);nwr[amenity~\"^(restaurant|cafe|fast_food|bar|pub|bank|pharmacy|ice_cream|cinema|theatre|library|post_office|clinic|dentist|childcare)\$\"][name]($BOX);nwr[tourism~\"^(hotel|museum|gallery)\$\"][name]($BOX);nwr[leisure=fitness_centre][name]($BOX);node[entrance]($BOX);" &
 # The towers of Boston, for the skyline across the river.
 osm osm_far.json 'way[building][height](42.3380,-71.0950,42.3640,-71.0480)(if:number(t["height"])>=75);way["building:part"][height](42.3380,-71.0950,42.3640,-71.0480)(if:number(t["height"])>=90);' &
 # The city's surveyed 3D buildings (tools/models.py picks out the ones on the map).

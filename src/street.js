@@ -9,7 +9,7 @@ const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), P = new THREE.Vector3
 export const PAINTS = [0xd9dadb, 0x9b9fa3, 0x24272a, 0x3b3f44, 0x24364f, 0x6b1f1f, 0xc8c4ba, 0x31463d, 0x7f8a95, 0xf0f0ee];
 
 /** Many of one thing, of which only those near the player are drawn. */
-class Near {
+export class Near {
   constructor(items, radius, max, meshes, inner = 0) {
     this.items = items; this.radius = radius; this.inner = inner; this.max = max;
     this.meshes = meshes.map(([g, m, shadow, tinted]) => { const i = new THREE.InstancedMesh(g, m, max); i.castShadow = !!shadow; i.receiveShadow = true; i.frustumCulled = false; i.count = 0; i.userData.tinted = tinted; return i; });
