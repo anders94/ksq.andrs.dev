@@ -1,4 +1,5 @@
 // What stands along the streets: trees, lamps, signals, parked cars, docks, the T, the train.
+import { blob } from './surface.js';
 import * as THREE from 'three';
 import { along, measure, rng } from './map.js';
 import { box, tube, merge, car, carLights, tree, leafPicture, bikeFrame, wheel, bars } from './shapes.js';
@@ -62,7 +63,7 @@ export class Street {
       const l = measure(line);
       for (let s = 3.4; s < l.len - 3; s += 6 + rand() * .6) { if (rand() < .3) continue; const p = along(l, s); cars[rand() < .5 ? 1 : 0].push({ x: p.x, z: p.z, y: map.base(p.x, p.z, up), dir: p.dir + (rand() - .5) * .03, c: PAINTS[Math.floor(rand() * PAINTS.length)], r: 1 }); }
     }
-    this.cars = cars.map((c, i) => new Near(c, 230, 160, [[car(i), shiny, 1, 1], [carLights(i), plain]]));
+    this.cars = cars.map((c, i) => new Near(c, 230, 160, [[car(i), shiny, 1, 1], [carLights(i), plain], blob(5.4, 2.7)]));
 
     // Lamps, on alternate sides.
     const lamps = [];

@@ -20,7 +20,7 @@ export async function loadMap() {
     for (const k in t.kinds) t.kinds[k] = t.kinds[k].map(p => p.map(line));
     return { ...t, id: i + 1, ...measure(line(t.line)), whole: t.whole.map(p => p.map(line)), lid: t.lid.map(p => p.map(line)), kerbs: t.kerbs.map(line), fence: t.fence.map(line) };
   });
-  for (const b of m.buildings) { b.r = b.r.map(line); if (b.g) b.g = line(b.g); b.l ??= 0; }
+  for (const b of m.buildings) { b.r = b.r.map(line); if (b.g) b.g = line(b.g); b.l ??= 0; if (b.f) b.f = b.f.map(([wall, ...rs]) => [wall, ...rs.map(solid)]); }
   m.skyline = m.skyline.map(([r, h, l]) => ({ ring: line(r), h, l }));
   m.edges = m.edges.map(([a, b, name, one, lanes, R, L, kind, l, up]) => ({ a, b, up, name: m.names[name] ?? '', one: !!one, lanes, R, L, kind, ...measure(line(l)) }));
   m.at = m.nodes.map(() => []);
@@ -73,6 +73,8 @@ export async function loadMap() {
   return m;
 }
 
+/** A ring in space, from whole numbers. */
+function solid(a) { const out = []; let x = 0, y = 0, z = 0; for (let i = 0; i < a.length; i += 3) out.push([(x += a[i]) / 20, (y += a[i + 1]) / 20, (z += a[i + 2]) / 20]); return out; }
 /** How high a smooth run of heights is, s metres along. */
 function height([from, step, ys], s) { const k = Math.max(0, Math.min(ys.length - 1.001, (s - from) / step)), i = Math.floor(k); return ys[i] + (ys[i + 1] - ys[i]) * (k - i); }
 /** Where the point is beside a measured line: how far along (also past its ends), and how far off. */

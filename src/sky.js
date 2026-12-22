@@ -59,7 +59,7 @@ export class Sky {
     // The sky lights the streets and is what the windows and the river mirror.
     const only = new THREE.Scene(); only.add(this.dome);
     this.env?.dispose(); this.env = this.pmrem.fromScene(only, .01);
-    this.scene.add(this.dome); this.scene.environment = this.env.texture; this.scene.environmentIntensity = .5;
+    this.scene.add(this.dome); this.scene.environment = this.env.texture; this.scene.environmentIntensity = .68;
     return t;
   }
   follow(p, height) {

@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { along, measure, rng } from './map.js';
 import { car, carLights, merge, tube, ball, box } from './shapes.js';
+import { blob } from './surface.js';
 import { PAINTS } from './street.js';
 
 const M = new THREE.Matrix4(), N = new THREE.Matrix4(), Q = new THREE.Quaternion(), UP = new THREE.Vector3(0, 1, 0), ONE = new THREE.Vector3(1, 1, 1), P = new THREE.Vector3(), C = new THREE.Color();
@@ -11,7 +12,7 @@ export class Traffic {
     this.map = map; this.street = street; this.rand = rng(97);
     this.stop = new Map(map.signals.map(s => [s.edge * 2 + (s.fwd ? 1 : 0), s]));
     const inst = (g, m, n, shadow = true) => { const i = new THREE.InstancedMesh(g, m, n); i.frustumCulled = false; i.castShadow = shadow; i.receiveShadow = true; scene.add(i); return i; };
-    this.meshes = [0, 1].map(k => [inst(car(k), street.shiny, cars), inst(carLights(k), street.glow, cars, false)]);
+    this.meshes = [0, 1].map(k => [inst(car(k), street.shiny, cars), inst(carLights(k), street.glow, cars, false), inst(...blob(5.4, 2.7), cars, false)]);
     this.cars = Array.from({ length: cars }, (_, i) => ({ suv: i % 2, c: PAINTS[Math.floor(this.rand() * PAINTS.length)], live: false, v: 0, wait: 0 }));
 
     this.paths = map.walks.map(w => ({ ...measure(w.line), up: w.up })).filter(l => l.len > 25);

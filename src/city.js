@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { WALK, WATER, rng } from './map.js';
 export { NOISE, GROUND, wall, flat, tess };
 import { shared } from './sky.js';
+import { shade, SURFACE, MIRROR } from './surface.js';
 
 const NOISE = `
   float h21(vec2 p){ p = mod(p, 512.); p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
@@ -45,7 +46,7 @@ function tess(pts, tri, steep, out) {
   };
   for (const t of tri) go(pts[t[0]], pts[t[1]], pts[t[2]], 0);
 }
-const GROUND = { road: [0, 0x4b4d50], brick: [1, 0x8d5e4c], concrete: [2, 0x9d9b95], path: [3, 0x7d7b77], plaza: [4, 0x99948a], lot: [0, 0x55575a], pitch: [6, 0x557a45], grass: [6, 0x5f7440], yard: [7, 0x85847a], bed: [3, 0x57524c] };
+const GROUND = { road: [0, 0x595a5b], brick: [1, 0x8d5e4c], concrete: [2, 0x9d9b95], path: [3, 0x7d7b77], plaza: [4, 0x99948a], lot: [0, 0x606163], pitch: [6, 0x557a45], grass: [6, 0x5f7440], yard: [7, 0x85847a], bed: [3, 0x57524c] };
 
 export function ground(map) {
   const out = new THREE.Group(), heap = new Heap(['kind', 1]);
@@ -67,31 +68,38 @@ export function ground(map) {
   }
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .93 });
   mat.onBeforeCompile = s => {
+    Object.assign(s.uniforms, shade);
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float kind; varying float vKind; varying vec3 vAt;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvKind = kind; vAt = position;');
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying float vKind; varying vec3 vAt; ${NOISE}`)
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying float vKind; varying vec3 vAt; ${NOISE} ${SURFACE}
+      vec4 stuffed;`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         vec2 q = vAt.xz; float k = floor(vKind + .5), px = length(fwidth(q)), near = 1. - smoothstep(.02, .12, px), fine = 1. - smoothstep(.004, .012, px), mid = 1. - smoothstep(.008, .03, px);
         float big = vn(q * .07) * .6 + vn(q * .31) * .4, grain = .5 + (vn(q * 41.) - .5) * mid * .7 + (vn(q * 137.) - .5) * fine * .6 + (vn(q * 6.) - .5) * .25;
+        // The made picture lies under the larger wear: asphalt, brick, or walked-on concrete.
+        stuffed = k < .5 ? stuff(q / 2., 2.) : k < 1.5 ? stuff(q.yx / vec2(1.7, 2.6), 0.) : k < 2.5 ? stuff(q / 1.5, 3.) : k < 3.5 || (k > 6.5 && vn(q * .045 + 31.) < .5) ? stuff(q / 2.3, 2.) : k < 4.5 ? stuff(q / .9, 3.) : vec4(1., 0., 0., .95);
+        if (k < .5 || (k > 2.5 && k < 3.5)) stuffed.r = mix(stuffed.r, stuff(q.yx / 5.3, 2.).r, .35);
+        diffuseColor.rgb *= stuffed.r;
         if (k < .5) { // asphalt: worn, patched, with sealed cracks
           diffuseColor.rgb *= .8 + big * .34 + (grain - .5) * .34;
           float patchy = step(.8, h21(floor(q * vec2(.09, .13) + vn(q * .05) * .4))); diffuseColor.rgb *= 1. - patchy * .14;
           float crack = abs(vn(q * .23 + vn(q * 2.6) * .16 + vn(q * 11.) * .03) - .5) + step(vn(q * .06 + 9.), .55); diffuseColor.rgb *= 1. - (1. - smoothstep(0., .0025 + px * .12, crack)) * .3 * (1. - smoothstep(.02, .1, px));
         } else if (k < 1.5) { // brick, in running bond
-          vec2 b = q * vec2(4.6, 9.2); b.x += .5 * mod(floor(b.y), 2.); vec2 f = fract(b);
-          float joint = max(1. - smoothstep(.02, .1, min(f.x, 1. - f.x) * .9), 1. - smoothstep(.04, .16, min(f.y, 1. - f.y)));
-          diffuseColor.rgb *= mix(.94, (.75 + h21(floor(b)) * .5) * (1. - joint * .35), near) * (.85 + big * .3);
+          diffuseColor.rgb *= .85 + big * .3;
         } else if (k < 2.5 || (k > 3.5 && k < 4.5)) { // concrete, cast in squares
-          float size = k < 3. ? 1.5 : .9; vec2 f = abs(fract(q / size) - .5) * size, i = floor(q / size);
-          float joint = smoothstep(size * .5 - .022 - px, size * .5 - .006, max(f.x, f.y)) * (1. - smoothstep(.05, .3, px));
-          diffuseColor.rgb *= (.86 + h21(i) * .12 + big * .14 + (grain - .5) * .16) * (1. - joint * .4);
+          float size = k < 3. ? 1.5 : .9; vec2 i = floor(q / size); diffuseColor.rgb *= .86 + h21(i) * .14 + big * .16;
         } else if (k < 3.5) diffuseColor.rgb *= .84 + big * .26 + (grain - .5) * .2;
         else { // grass, with fallen leaves; yards are grass and paving by turns
           float g = vn(q * 2.3) * .5 + vn(q * 9.) * .5, green = k > 6.5 ? smoothstep(.42, .58, vn(q * .045 + 31.)) : 1.;
           vec3 lawn = (k > 6.5 ? vec3(.105, .15, .052) : diffuseColor.rgb) * (.62 + g * .5 + (grain - .5) * .5);
           vec2 lq = q * 9. + vn(q * 3.) * 2., li = floor(lq); float leaf = step(.93, h21(li)) * (1. - smoothstep(.18, .3, length((fract(lq) - .5) * vec2(1., 1.7)))) * near; lawn = mix(lawn, vec3(.42, .2, .05), leaf * .8);
-          diffuseColor.rgb = mix(diffuseColor.rgb * (.8 + big * .3 + (grain - .5) * .15), lawn, green);
-        }`);
+          diffuseColor.rgb = mix(diffuseColor.rgb * (.8 + big * .3 + (grain - .5) * .15), lawn, green); stuffed.yz *= 1. - green; stuffed.w = mix(stuffed.w, 1., green);
+        }`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = clamp(stuffed.w, .5, 1.);')
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize(normal + (viewMatrix * vec4(stuffed.y, 0., stuffed.z, 0.)).xyz * .55);')
+      .replace('#include <aomap_fragment>', `#include <aomap_fragment>
+        vec3 shut = shutIn(vAt.xz); float open = (1. - smoothstep(0., .75, shut.r) * .38) * (1. - smoothstep(.12, .62, shut.g) * .45) * (1. - shut.b * .5 * step(vAt.y, 2.));
+        reflectedLight.indirectDiffuse *= open; reflectedLight.indirectSpecular *= open * open;`);
   };
   out.userData.mat = mat; const m = heap.mesh(mat); m.receiveShadow = true; m.matrixAutoUpdate = false; out.add(m);
 
@@ -182,12 +190,12 @@ const BAY = [2.7, 2.9, 3.4, 1.6, 3.1, 1.9], FLOOR = [3, 3.5, 4, 3.9, 3.8, 3.9];
 export function facade() {
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .85 });
   mat.onBeforeCompile = s => {
-    s.uniforms.uNight = shared.uNight;
+    s.uniforms.uNight = shared.uNight; Object.assign(s.uniforms, shade);
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 cell; attribute vec3 look; varying vec4 vCell; varying vec3 vLook; varying vec3 vAt; varying vec3 vN;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCell = cell; vLook = look; vAt = position; vN = normal;');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
-      varying vec4 vCell; varying vec3 vLook; varying vec3 vAt; varying vec3 vN; uniform float uNight; ${NOISE}
-      float glass, lampy; vec3 inside;
+      varying vec4 vCell; varying vec3 vLook; varying vec3 vAt; varying vec3 vN; uniform float uNight; ${NOISE} ${SURFACE} ${MIRROR}
+      vec4 stuffed; float glass, lampy; vec3 inside;
       float span(float x, float a, float b, float w){ return smoothstep(a - w, a + w, x) - smoothstep(b - w, b + w, x); }
       // What is behind a window: a plain room as deep as it is wide, seen by looking along the ray to its nearest wall.
       vec3 room(vec2 f, vec2 size, vec3 ray, float seed){
@@ -199,27 +207,28 @@ export function facade() {
         return c * (1.1 - a.z * .13);
       }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
-        glass = 0.; lampy = 0.; inside = vec3(0.);
+        glass = 0.; lampy = 0.; stuffed = vec4(1., 0., 0., .85); inside = vec3(0.);
         float st = floor(vLook.x + .5), seed = vLook.y, wear = vn(vAt.xz * .23 + vAt.y * .11) * .5 + vn(vec2(vAt.x + vAt.z, vAt.y * .4) * 1.7) * .5;
-        if (st < -.5) diffuseColor.rgb *= .78 + .3 * vn(vAt.xz * .4) + .12 * h21(floor(vAt.xz * 1.4)); // roofs
+        if (st < -.5) { diffuseColor.rgb *= .78 + .3 * vn(vAt.xz * .4) + .12 * h21(floor(vAt.xz * 1.4)); if (vN.y > .5) { stuffed = stuff(vAt.xz / 2.4, 2.); diffuseColor.rgb *= mix(1., stuffed.r, .6); } } // roofs
         else {
           vec2 size = vCell.zw, c = vCell.xy, f = fract(c), id = floor(c), w = fwidth(c) * .75 + .002;
           float u = c.x * size.x, y = c.y * size.y, base = step(c.y, 1.) * step(vLook.z, .5), px = length(fwidth(vec2(u, y))), near = 1. - smoothstep(.01, .06, px);
           if (st < .5) diffuseColor.rgb *= 1. - .24 * near * smoothstep(.75, .98, fract(y * 7.)); // clapboard
-          else if (st < 1.5) { vec2 b = vec2(u * 4.4, y * 13.); b.x += .5 * mod(floor(b.y), 2.); vec2 g = fract(b);
-            float j = max(smoothstep(.9, .97, g.x), smoothstep(.8, .92, g.y)); diffuseColor.rgb *= mix(1., (.82 + h21(floor(b)) * .36) * (1. + j * .3), near); }
+          else if (st < 1.5) { stuffed = stuff(vec2(u, y) / vec2(1.704, 1.625), 0.); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.44, .41, .37), smoothstep(1.3, 1.5, stuffed.r) * .3) * stuffed.r; }
           else if (st < 2.5) diffuseColor.rgb *= 1. - .16 * near * step(.965, max(fract(u / 1.2), fract(y / .8)));
           else if (st > 3.5 && st < 4.5) diffuseColor.rgb *= 1. - .1 * near * step(.98, max(fract(u / 2.4), fract(y / 1.9)));
-          diffuseColor.rgb *= .84 + wear * .28;
+          if (st > 1.5) { stuffed = stuff(vec2(u, y) / 3., 1.); if (st > 2.5 && (st < 3.5 || st > 4.5)) stuffed = mix(vec4(1., 0., 0., .5), stuffed, .15); diffuseColor.rgb *= stuffed.r; }
+          // Rain has drawn soot down the walls.
+          diffuseColor.rgb *= (.84 + wear * .28) * (1. - .16 * smoothstep(.55, .9, vn(vec2(u * 2.3 + seed, y * .16))) * step(st, 4.5));
           vec4 o = st < .5 ? vec4(.32, .68, .26, .78) : st < 1.5 ? vec4(.26, .74, .24, .8) : st < 2.5 ? vec4(.2, .8, .16, .84) : st < 3.5 ? vec4(.03, .97, .04, .8) : st < 4.5 ? vec4(.1, .9, .3, .84) : vec4(.05, .95, .24, .92);
           float shop = base * step(.5, st) * step(.35, h21(vec2(seed, 7.))); if (shop > .5) o = vec4(.06, .94, .13, .82);
-          float has = step(.1, size.x) * (1. - step(.5, base) * step(st, .5) * step(.86, h21(id + seed)));
+          float has = step(.1, size.x) * (1. - step(.5, base) * step(st, .5) * step(.86, h21(id + seed))) * step(vLook.z, 1.5) * step(-.001, c.y);
           glass = span(f.x, o.x, o.y, w.x) * span(f.y, o.z, o.w, w.y) * has;
           float edge = span(f.x, o.x - .07 / max(size.x, .1), o.y + .07 / max(size.x, .1), w.x) * span(f.y, o.z - .09 / size.y, o.w + .07 / size.y, w.y) * has;
           diffuseColor.rgb = mix(diffuseColor.rgb, st < 1.5 ? vec3(.62, .6, .55) : diffuseColor.rgb * .55, (edge - glass) * .8);
           // Bars between the panes.
           float mid = st < 2.5 ? max(1. - smoothstep(.0, .03 + w.y, abs(f.y - (o.z + o.w) * .5)), 0.) : 1. - smoothstep(.0, .015 + w.x, abs(f.x - .5));
-          glass *= 1. - mid * .75 * (1. - smoothstep(.05, .3, px));
+          float bar = glass * mid * .85 * (1. - smoothstep(.05, .3, px)); diffuseColor.rgb = mix(diffuseColor.rgb, st < 1.5 ? vec3(.5, .48, .44) : vec3(.16, .17, .18), bar); glass -= bar;
           float r = h21(id + seed), on = step(1. - (.12 + uNight * .38 + shop * .5), r);
           vec3 t = normalize(cross(vec3(0, 1, 0), vN)), v = normalize(vAt - cameraPosition), ray = vec3(-dot(v, t), v.y, -dot(v, vN));
           vec3 rm = mix(vec3(.3), room(f, max(size, .5), ray, r * 91.), 1. - smoothstep(.08, .4, px));
@@ -234,11 +243,18 @@ export function facade() {
           inside = rm * mix(vec3(1., .74, .42), vec3(.92, .95, 1.), step(.55, h21(vec2(seed, id.y))));
           diffuseColor.rgb *= 1. - .3 * (1. - smoothstep(0., 1.2, y)) * step(vLook.z, .5) * (1. - glass);
         }`)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, .06, glass);')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(clamp(stuffed.w, .3, 1.), .06, glass);')
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = mix(vLook.x > 4.5 ? .25 : 0., vLook.x > 2.5 && vLook.x < 3.5 ? .3 : .08, glass);')
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += inside * lampy * .85;')
       // Panes are never quite flat, so each mirrors the sky a little differently.
-      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nif (glass > .01) normal = normalize(normal + glass * .035 * (vec3(h21(floor(vCell.xy) + 1.), h21(floor(vCell.xy) + 2.), h21(floor(vCell.xy) + 3.)) - .5));');
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize(normal + (viewMatrix * vec4(normalize(cross(vN, abs(vN.y) > .5 ? vec3(0., 0., 1.) : vec3(0., 1., 0.)) * vec3(-1.)) * -stuffed.y + (abs(vN.y) > .5 ? vec3(0., 0., 1.) : vec3(0., 1., 0.)) * stuffed.z, 0.)).xyz * .6 * (1. - glass));\nif (glass > .01) normal = normalize(normal + glass * .035 * (vec3(h21(floor(vCell.xy) + 1.), h21(floor(vCell.xy) + 2.), h21(floor(vCell.xy) + 3.)) - .5));')
+      .replace('#include <aomap_fragment>', `#include <aomap_fragment>
+        vec3 shut = shutIn(vAt.xz + vN.xz * 5.); float open = 1. - smoothstep(.1, .8, shut.r) * .4 * exp(-vAt.y / 16.); open *= 1. - .3 * (1. - smoothstep(0., 2.2, vAt.y)) * step(abs(vN.y), .5);
+        reflectedLight.indirectDiffuse *= open; reflectedLight.indirectSpecular *= mix(open, 1., glass);
+        if (glass > .01 && uMirror.x > .01) {
+          vec3 out_ = normalize(vAt - cameraPosition), wob = inverseTransformDirection(normal, viewMatrix), r = reflect(out_, wob); float F = .07 + .06 * step(2.5, vLook.x) + .87 * pow(1. - clamp(-dot(out_, wob), 0., 1.), 5.);
+          reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, street(vAt, r) * F, glass * uMirror.x);
+        }`);
   };
   return mat;
 }
@@ -252,6 +268,7 @@ export function buildings(map) {
     const heap = tiles.get(key), rand = rng(b.d + 1), pal = WALLS[b.s];
     col.set(b.c ?? pal[Math.floor(rand() * pal.length)]); if (b.c !== undefined) { const h = col.getHSL({}); col.setHSL(h.h, h.s * .7, Math.min(.72, h.l)); } else col.offsetHSL(0, 0, (rand() - .5) * .06);
     top.set(b.t ?? [0x6d6b67, 0x8b8a86, 0xb1b0ab, 0x55534f][Math.floor(rand() * 4)]);
+    if (b.f) { modelled(heap, b, col, top); continue; }
     const dome = b.o ? b.o[0] : 0, high = Math.max(b.l + .4, b.h - dome), lift = b.l > .5 ? 1 : 0;
     const floors = Math.max(1, Math.round((high - b.l) / FLOOR[b.s])), fh = (high - b.l) / floors;
     for (const r of b.r) for (let i = 0; i < r.length; i++) {
@@ -284,6 +301,34 @@ export function buildings(map) {
   });
   out.add(out.userData.skyline = far.mesh(mat));
   return out;
+}
+
+/** A building from the city's survey: real faces, on which bays and floors are laid out. */
+function modelled(heap, b, col, top) {
+  const floors = Math.max(1, Math.round(b.h / FLOOR[b.s])), fh = b.h / floors, plant = new THREE.Color(0x9a9c9c), dark = top.clone().multiplyScalar(.8), lift = b.l > .5 ? 1 : 0;
+  const put = (ring, holes, n, c, cell, look) => { // flat on its own plane
+    const tall = Math.abs(n.y) < .5, u = new THREE.Vector3(-n.z, 0, n.x).normalize(), on = p => tall ? new THREE.Vector2(p[0] * u.x + p[2] * u.z, p[1]) : new THREE.Vector2(p[0], p[2]);
+    const all = [ring, ...holes].flat(), at = heap.count; let tri; try { tri = THREE.ShapeUtils.triangulateShape(ring.map(on), holes.map(h => h.map(on))); } catch { return; }
+    for (const p of all) heap.v(...p, n.x, n.y, n.z, c, cell(p), look);
+    const A = new THREE.Vector3(), B = new THREE.Vector3(), D = new THREE.Vector3();
+    for (const [i, j, k] of tri) { A.set(...all[i]); B.set(...all[j]).sub(A); D.set(...all[k]).sub(A); B.cross(D).dot(n) > 0 ? heap.i.push(at + i, at + j, at + k) : heap.i.push(at + i, at + k, at + j); }
+  };
+  const cut = (ring, y, up) => { const out = []; ring.forEach((p, i) => { const q = ring[(i + 1) % ring.length], a = up ? p[1] >= y : p[1] <= y, c = up ? q[1] >= y : q[1] <= y; if (a) out.push(p); if (a !== c) { const k = (y - p[1]) / (q[1] - p[1]); out.push([p[0] + (q[0] - p[0]) * k, y, p[2] + (q[2] - p[2]) * k]); } }); return out; };
+  for (const [isWall, ring, ...holes] of b.f) {
+    const n = new THREE.Vector3(); ring.forEach((p, i) => { const q = ring[(i + 1) % ring.length]; n.x += (p[1] - q[1]) * (p[2] + q[2]); n.y += (p[2] - q[2]) * (p[0] + q[0]); n.z += (p[0] - q[0]) * (p[1] + q[1]); }); if (n.lengthSq() < 1e-6) continue; n.normalize();
+    if (!isWall) { put(ring, holes, n, n.y < 0 ? col : ring[0][1] > b.h + 1 ? dark : top, () => [0, 0, 0, 1], [-1, 0, 0]); continue; }
+    const ux = -n.z, uz = n.x, us = ring.map(p => p[0] * ux + p[2] * uz), u0 = Math.min(...us), wide = Math.max(...us) - u0, y0 = Math.min(...ring.map(p => p[1])), y1 = Math.max(...ring.map(p => p[1])); if (wide < .02 || y1 - y0 < .02) continue;
+    const bays = Math.max(1, Math.round(wide / BAY[b.s])), bw = wide / bays, cell = p => [(p[0] * ux + p[2] * uz - u0) / bw, p[1] / fh, bw, fh];
+    // Machine rooms, parapets and slivers have no windows; nor do floors that the roof below or above would cut through.
+    const machine = y0 > b.h - 2 && y1 - y0 < 7, lo = Math.ceil((y0 - .3) / fh) * fh, hi = Math.floor((y1 + .4) / fh) * fh, blank = [b.s === 3 || b.s === 5 ? 5 : b.s, b.d % 97, 2];
+    if (!machine && wide > 1.3 && !holes.length && hi - lo < fh * .9 && y1 - y0 > 3) { // too short for the building's own floors: it gets some that fit
+      const k = Math.max(1, Math.round((y1 - y0) / fh)), own = (y1 - y0) / k, from = y0 < 1 ? 0 : 1; put(ring, [], n, col, p => [(p[0] * ux + p[2] * uz - u0) / bw, (p[1] - y0) / own + from, bw, own], [b.s, b.d % 97, lift]); continue;
+    }
+    if (machine || wide < 1.3 || hi - lo < fh * .9 || holes.length) { put(ring, holes, n, machine ? plant : col, cell, machine ? [5, b.d % 97, 2] : blank); continue; }
+    if (b.s === 3 || b.s === 5) { put(ring, [], n, col, cell, [b.s, b.d % 97, lift]); continue; } // a glass skin runs on through
+    const rest = [[cut(ring, lo, false), y0 < lo - .02], [cut(ring, hi, true), y1 > hi + .02]]; for (const [r, on] of rest) if (on && r.length > 2) put(r, [], n, col, cell, blank);
+    const mid = cut(cut(ring, lo, true), hi, false); if (mid.length > 2) put(mid, [], n, col, cell, [b.s, b.d % 97, lift]);
+  }
 }
 
 function centre(r) { let x = 0, z = 0; for (const p of r) { x += p[0]; z += p[1]; } return [x / r.length, z / r.length]; }
