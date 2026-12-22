@@ -370,7 +370,11 @@ def join():
     done = []
     for name in PARTS:
         if not os.path.exists(f'{DIR}/part_{name}.pkl'): print('not baked yet:', name); continue
-        with open(f'{DIR}/part_{name}.pkl', 'rb') as f: done += pickle.load(f)
+        with open(f'{DIR}/part_{name}.pkl', 'rb') as f: done += [dict(b, auto=PARTS[name][6]) for b in pickle.load(f)]
+    once = {}  # a wall may be in two parts: once is enough, and one picked by eye comes first
+    for b in sorted(done, key=lambda b: (b['im'] is None, b['auto'])):
+        if not told(b['wall']).get('skip'): once.setdefault((*np.round(b['wall']['a'], 1), *np.round(b['wall']['b'], 1)), b)
+    done = [b for b in done if any(b is o for o in once.values())]
     with open(f'{DIR}/images.json') as f: images = {i['id']: i for i in json.load(f)}
     even(done); trim(done); save(Town(), cut(done), images)
 
