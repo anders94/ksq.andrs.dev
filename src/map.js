@@ -53,7 +53,10 @@ export async function loadMap() {
   m.inside = (x, z, pad = 4) => x > x0 + pad && x < x1 - pad && z > z0 + pad && z < z1 - pad;
   const c = m.picture = canvas(), q = c.getContext('2d');
   q.fillStyle = '#d9d6cd'; q.fillRect(0, 0, w, h);
-  for (const [kind, col] of [['water', '#7fa9c4'], ['grass', '#a9c08d'], ['pitch', '#8db585'], ['road', '#ffffff']]) { q.fillStyle = col; draw(q, kind); }
+  // Bridges are not part of the ground: cuttings go in before the streets that cross them, decks after.
+  const strips = over => { for (const [kind, col] of [['concrete', '#d9d6cd'], ['bed', '#b3aca0'], ['road', '#ffffff']]) for (const t of m.strips) if (!!t.flat === over && t.kinds[kind]) { q.fillStyle = col; q.beginPath(); for (const p of t.kinds[kind]) for (const r of p) { r.forEach(([x, z], i) => q[i ? 'lineTo' : 'moveTo'](x - x0, z - z0)); q.closePath(); } q.fill('evenodd'); } };
+  for (const [kind, col] of [['water', '#7fa9c4'], ['grass', '#a9c08d'], ['pitch', '#8db585']]) { q.fillStyle = col; draw(q, kind); }
+  strips(false); q.fillStyle = '#ffffff'; draw(q, 'road'); strips(true);
   q.fillStyle = '#b3aca0'; q.beginPath();
   for (const b of m.buildings) if (b.l < 2.2 && b.x !== 2) for (const r of b.r) { r.forEach(([x, z], i) => q[i ? 'lineTo' : 'moveTo'](x - x0, z - z0)); q.closePath(); }
   q.fill('evenodd');

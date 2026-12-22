@@ -181,12 +181,15 @@ for name, l in (('Appleton Bridge', ap), ('Fiedler Footbridge', chain('Arthur Fi
 decks = unary_union([t['whole'] for t in strips if t['flat']]); holes = unary_union([t['hole'] for t in strips if t['hole'] is not None])
 
 UP, DOWN = {'Longfellow Bridge', 'Charlestown Avenue'}, {'Memorial Drive', 'First Street', 'Storrow Drive'}
+def goes_along(l, m):
+    """Not merely across: a short path under a bridge can lie wholly beneath the deck."""
+    return abs(m.project(Point(l.coords[0])) - m.project(Point(l.coords[-1]))) > .5 * math.dist(l.coords[0], l.coords[-1])
 def storey(t, l):
     """1 for what runs over, -1 for what runs under, 0 for the ground."""
     n = t.get('name')
     if n in UP or (n == 'Massachusetts Avenue' and t.get('bridge') == 'yes'): return 1
     if n in DOWN: return -1
-    if t.get('highway') in ('footway', 'cycleway', 'path', 'steps') and any(l.intersection(q['whole']).length > .6 * l.length for q in strips if not q['shut'] and q['name'] != 'Memorial Drive'): return 1
+    if t.get('highway') in ('footway', 'cycleway', 'path', 'steps') and any(l.intersection(q['whole']).length > .6 * l.length and goes_along(l, q['line']) for q in strips if not q['shut'] and q['name'] != 'Memorial Drive'): return 1
     return 0
 
 paved = unary_union(paved + spans).difference(decks).intersection(BOX)
