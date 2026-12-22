@@ -116,7 +116,7 @@ async function begin() {
       if (fly.t >= 1) { const f = fly.then; fly = null; f(); }
     } else if (mode === 'map') { const s = eye.far * dt * .7; if (keys.has('ArrowLeft') || keys.has('KeyA')) eye.x -= s; if (keys.has('ArrowRight') || keys.has('KeyD')) eye.x += s; if (keys.has('ArrowUp') || keys.has('KeyW')) eye.z -= s; if (keys.has('ArrowDown') || keys.has('KeyS')) eye.z += s; bound(); overlook(); }
     else bike.see(camera, t);
-    const close = mode !== 'map', at = close ? bike.at : v.set(eye.x, 0, eye.z).clone(); street.update(at, t, dt); bridges.update(dt);
+    const close = mode !== 'map', at = close ? bike.at : v.set(eye.x, 0, eye.z).clone(); street.update(at, t, dt); bridges.update(dt, at);
     const near = camera.position.y > 60 ? 4 : .06; if (camera.near !== near) { camera.near = near; camera.updateProjectionMatrix(); }
     const reach = close ? 95 : Math.min(900, eye.far * .75), sc = sky.sun.shadow.camera; if (Math.abs(sc.right - reach) > reach * .1) { sc.left = sc.bottom = -reach; sc.right = sc.top = reach; sc.updateProjectionMatrix(); }
     sky.follow(at, camera.position.y); mirror.update(at, close ? bike.y : 0, dt, [bike.group], mode === 'ride' && ratio > .85); renderer.render(scene, camera); if (mode === 'map') tags(); else if (count++ % 3 === 0) little();

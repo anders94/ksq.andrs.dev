@@ -30,13 +30,13 @@ export function carriage(line, lead) {
 }
 /** lamp: 1 leading, −1 trailing, 0 neither. */
 export function trainPaint(line, lamp, lead) {
-  const L = LINES[line], m = new THREE.MeshStandardMaterial({ roughness: .4, metalness: .35 }), own = { uHue: { value: new THREE.Color(L.hue) }, uDoor: { value: new THREE.Vector3(L.every, L.from, L.long / 2) }, uLamp: { value: lamp }, uCab: { value: lead ? 1 : 0 }, uGreen: { value: line === 'green' ? 1 : 0 }, uNight: shared.uNight };
-  m.customProgramCacheKey = () => 'train';
+  const L = LINES[line], m = new THREE.MeshStandardMaterial({ roughness: .4, metalness: .35 }), own = { uHue: { value: new THREE.Color(L.hue) }, uDoor: { value: new THREE.Vector3(L.every, L.from, L.long / 2) }, uLamp: { value: lamp }, uCab: { value: lead ? 1 : 0 }, uGreen: { value: line === 'green' ? 1 : 0 }, uOpen: { value: new THREE.Vector2(1, 0) }, uNight: shared.uNight };
+  m.customProgramCacheKey = () => 'train'; m.userData.open = own.uOpen; // which side, and how far its doors are open
   m.onBeforeCompile = s => {
     Object.assign(s.uniforms, own);
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float piece; varying float vK; varying vec3 vO, vNo;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvK = piece; vO = position; vNo = normal;');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
-      varying float vK; varying vec3 vO, vNo; uniform vec3 uHue, uDoor; uniform float uLamp, uCab, uGreen, uNight;
+      varying float vK; varying vec3 vO, vNo; uniform vec3 uHue, uDoor; uniform vec2 uOpen; uniform float uLamp, uCab, uGreen, uNight;
       float inside(float d) { return clamp(.5 - d / max(fwidth(d), 1e-4), 0., 1.); }
       float seam(float d) { float w = max(fwidth(d), 1e-4); return (1. - smoothstep(.007, .007 + w * 1.2, abs(d))) * min(1., .02 / w); }
       float slab(vec2 p, vec2 h, float r) { vec2 q = abs(p) - h + r; return length(max(q, 0.)) + min(max(q.x, q.y), 0.) - r; }
@@ -46,15 +46,17 @@ export function trainPaint(line, lamp, lead) {
         if (vK < .5) {
           bool face = abs(vNo.x) > .55; float az = abs(o.z), pane = 0., trim = 0.;
           if (!face && o.y < 3.2) {
-            float at = abs(mod(o.x - uDoor.y + uDoor.x * .5, uDoor.x) - uDoor.x * .5), gone = step(uDoor.z - 1.25, o.x * uCab), bay = uDoor.x * .5 - .74, mid = uDoor.x * .5 - at;
+            float at = abs(mod(o.x - uDoor.y + uDoor.x * .5, uDoor.x) - uDoor.x * .5), gone = step(uDoor.z - 1.25, o.x * uCab), slid = uOpen.y * .6 * step(0., o.z * uOpen.x), gap = inside(slab(vec2(at, o.y - 2.0), vec2(slid + .001, .97), .001)) * step(.02, slid) * (1. - gone), bay = uDoor.x * .5 - .74, mid = uDoor.x * .5 - at;
             float leaf = inside(slab(vec2(at, o.y - 2.0), vec2(.7, 1.02), .06)) * (1. - gone);
-            float end = step(uDoor.z - .5, abs(o.x)); pane = max(inside(slab(vec2(at - .34, o.y - 2.28), vec2(.23, .48), .08)) * leaf, inside(slab(vec2(mid, o.y - 2.28), vec2(bay - .3, .44), .1)) * (1. - end) * (1. - step(uDoor.z - 2.4, o.x * uCab)) * (1. - inside(abs(mid) - .035))); pane = max(pane, inside(slab(vec2(o.x - uDoor.z + 1.0, o.y - 2.35), vec2(.26, .38), .08)) * uCab);
+            float end = step(uDoor.z - .5, abs(o.x)); pane = max(inside(slab(vec2(at - .34 - slid, o.y - 2.28), vec2(.23, .48), .08)) * leaf * step(slid, at), inside(slab(vec2(mid, o.y - 2.28), vec2(bay - .3, .44), .1)) * (1. - end) * (1. - step(uDoor.z - 2.4, o.x * uCab)) * (1. - inside(abs(mid) - .035))); pane = max(pane, inside(slab(vec2(o.x - uDoor.z + 1.0, o.y - 2.35), vec2(.26, .38), .08)) * uCab);
             float band = uGreen > .5 ? max(inside(o.y - 1.72), inside(abs(o.y - 3.02) - .08)) : max(inside(abs(o.y - 1.5) - .13), inside(abs(o.y - 2.98) - .1)); c = mix(c, uHue, band * (1. - leaf * (1. - uGreen) * .0));
             if (uGreen > .5) c = mix(c, vec3(.035), inside(abs(o.y - 2.28) - .56) * (1. - leaf)); c = mix(c, c * .86 + .04, leaf);
-            float lines = max(leaf * seam(at), max(seam(at - .7) * step(abs(o.y - 2.), 1.02) * (1. - gone), seam(o.y - 1.02))); c *= 1. - .75 * lines; c *= 1. - .1 * (1. - uGreen) * step(o.y, 1.34) * step(.5, fract(o.y * 16.)); trim = inside(o.y - 1.02);
+            float lines = max(leaf * seam(at - slid), max(seam(at - .7) * step(abs(o.y - 2.), 1.02) * (1. - gone), seam(o.y - 1.02))); c *= 1. - .75 * lines; c *= 1. - .1 * (1. - uGreen) * step(o.y, 1.34) * step(.5, fract(o.y * 16.)); trim = inside(o.y - 1.02);
             // Behind the glass: light from the ceiling, seats, and a few people
             float n = floor(o.x * 1.7 + (o.z > 0. ? 40. : 0.)), who = step(.55, dice(n)), px = fract(o.x * 1.7) - .5, tall = 2.28 + .28 * dice(n + 3.); float body = who * max(smoothstep(.02, -.02, slab(vec2(px / 1.7, o.y - tall + .55), vec2(.17, .42), .12)), smoothstep(.02, -.02, length(vec2(px / 1.7, o.y - tall)) - .1));
             vec3 room = mix(vec3(.42, .43, .42), vec3(1., .97, .9), smoothstep(2.35, 2.72, o.y)) * mix(1., .28, step(o.y, 2.02)) * mix(1., .12, body); c = mix(c, vec3(.03) + room * .05, pane); lit += room * pane * (.06 + uNight * .95);
+            vec3 hall = mix(vec3(.5, .49, .46), vec3(.78, .76, .7), smoothstep(1.3, 2.9, o.y)); hall = mix(hall, vec3(.13, .14, .15), 1. - smoothstep(1.24, 1.3, o.y)); // floor, and the shut doors across the car
+            hall = mix(hall, vec3(.05, .06, .07), inside(slab(vec2(abs(at) - .3, o.y - 2.2), vec2(.17, .4), .06))); hall *= 1. - .8 * inside(abs(at) - .012) * step(1.3, o.y); hall = mix(hall, vec3(.85, .7, .2), inside(abs(at - .42) - .02) * step(1.2, o.y)); c = mix(c, hall * .35, gap); lit += gap * hall * (.12 + uNight * .8); lit += leaf * step(.01, uOpen.y) * step(0., o.z * uOpen.x) * inside(length(vec2(at, o.y - 3.1)) - .05) * vec3(1., .5, .1);
           } else if (face && uCab > .5 && vNo.x > 0.) {
             c = mix(uGreen > .5 ? uHue : c, vec3(.03), inside(slab(vec2(az, o.y - 2.5), vec2(1.12, .78), .22))); c = mix(c, uHue, inside(abs(o.y - 1.5) - .13)); pane = inside(slab(vec2(az, o.y - 2.42), vec2(1.02, .5), .16)); c = mix(c, vec3(.02, .025, .03), pane);
             float eye = inside(length(vec2(az - .88, o.y - 1.5)) - .1), tail = inside(length(vec2(az - .62, o.y - 1.5)) - .07); c = mix(c, vec3(.75), eye); c = mix(c, vec3(.3, .01, .01), tail); lit += eye * step(.5, uLamp) * vec3(1., .96, .88) * (1.2 + uNight * 5.) + tail * step(uLamp, -.5) * vec3(1., .04, .02) * (1. + uNight * 1.6);

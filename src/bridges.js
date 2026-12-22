@@ -3,9 +3,10 @@ import * as THREE from 'three';
 import { WALK, WATER, along, beside, measure } from './map.js';
 import { GROUND, Heap, fence, finer, flat, tess, wall } from './city.js';
 import { box, merge, tube, ball } from './shapes.js';
+import { Stations } from './stations.js';
 import { LINES, board, carriage, trainPaint } from './trains.js';
 
-const STONE = 0xa9a294, STEEL = 0x5d6a63, CONCRETE = 0x9a978f, DARK = 0x33393b;
+const STONE = 0xa9a294, STEEL = 0x5d6a63, CONCRETE = 0x9a978f, DARK = 0x33393b, STAND = 24; // seconds at a platform
 
 export class Bridges {
   constructor(map, scene, groundMat) {
@@ -16,7 +17,8 @@ export class Bridges {
     const top = this.top.mesh(groundMat), rough = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .9, side: THREE.DoubleSide }), side = this.side.mesh(rough), rail = this.rail.mesh(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .55, metalness: .4, side: THREE.DoubleSide }));
     this.plain = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .75, metalness: .05 });
     this.runs = []; this.trains(map.red, 'red'); this.trains(map.green, 'green');
-    this.station(map.red[0], 1238, 1322, 0x9fb4b8); if (map.green[0]) this.station(map.green[0], 782, 868, 0x9fb4b8);
+const [red, red2, green, green2] = this.runs, places = []; if (red2) places.push({ run: red, from: 872, to: 1000, name: 'Charles/MGH', line: 'red' }, { run: red2, from: 872, to: 1000, name: 'Charles/MGH', line: 'red' }); if (green2) places.push({ run: green, from: 98, to: 206, name: 'Lechmere', line: 'green' }, { run: green2, from: 80, to: 188, name: 'Lechmere', line: 'green' });
+    this.stations = new Stations(this, scene, places);
     const body = new THREE.Mesh(merge(this.solid), this.plain);
     for (const m of [top, side, rail, body]) { m.castShadow = m.receiveShadow = true; m.matrixAutoUpdate = false; this.group.add(m); }
   }
@@ -118,37 +120,35 @@ export class Bridges {
   // ---------------------------------------------------------------- trains
   railY(x, z) { const t = this.map.strip(x, z); return t && (t.shut || t.look === 'longfellow') ? this.map.stripY(t, x, z) : null; }
   trains(lines, name) {
-    const { long, count, speed } = LINES[name], cab = carriage(name, true), plain = carriage(name, false), paints = [trainPaint(name, 1, true), trainPaint(name, 0, false), trainPaint(name, -1, true)];
+    const { long, count, speed } = LINES[name], cab = carriage(name, true), plain = carriage(name, false);
     const steel = new THREE.Color(0x8a8580);
     lines.forEach((pts, i) => {
       const l = measure(pts), f = []; for (let s = 0; s <= l.len; s += 5) { const p = along(l, s), y = this.railY(p.x, p.z); f.push(y === null ? null : [p, y]); }
       for (const o of [-.75, .75]) for (let k = 1; k < f.length; k++) { if (!f[k] || !f[k - 1]) continue; const q = ([p]) => [p.x - Math.sin(p.dir) * o, p.z + Math.cos(p.dir) * o]; slab2(this.rail, q(f[k - 1]), q(f[k]), f[k - 1][1] + .16, f[k][1] + .16, .05, steel); }
-      const cars = Array.from({ length: count }, (_, k) => { const end = k === 0 ? 0 : k === count - 1 ? 2 : 1, m = new THREE.Mesh(end === 1 ? plain : cab, paints[end]); m.rotation.order = 'YZX'; m.castShadow = m.receiveShadow = true; m.userData.turned = (i % 2 === 1) !== (end === 2); if (!end) { const [a, b] = [pts[0], pts.at(-1)]; m.add(board(name, (b[0] < a[0]) !== (i % 2 === 1))); } this.group.add(m); return m; }); this.runs.push({ l, cars, long: long + .6, speed, t: 20 + i * 45, back: i % 2 });
+      const back = i % 2 === 1, paints = [trainPaint(name, 1, true), trainPaint(name, 0, false), trainPaint(name, -1, true)]; // doors open on the outer side
+      const cars = Array.from({ length: count }, (_, k) => { const end = k === 0 ? 0 : k === count - 1 ? 2 : 1, m = new THREE.Mesh(end === 1 ? plain : cab, paints[end]); m.rotation.order = 'YZX'; m.castShadow = m.receiveShadow = true; m.userData.turned = (i % 2 === 1) !== (end === 2); if (!end) { const [a, b] = [pts[0], pts.at(-1)]; m.add(board(name, (b[0] < a[0]) !== (i % 2 === 1))); } this.group.add(m); return m; }); this.runs.push({ l, cars, paints, long: long + .6, speed, every: LINES[name].every, first: LINES[name].from, at: (20 + i * 45) * speed % (l.len * .8), v: speed, hold: 0, open: 0, visit: 0, doors: [], back });
     });
   }
-  update(dt) {
+  /** Trains run through, stopping once at the station; `at` is where the player is. */
+  update(dt, at) {
     for (const r of this.runs) {
-      r.t += dt; const round = r.l.len / r.speed + 45, s = r.t % round * r.speed - 40;
+      const { stop } = r, far = r.cars.length * r.long; r.served ??= stop === undefined || r.at > stop - 90;
+      if (r.hold > 0) {
+        r.hold -= dt; r.v = 0; if (r.standing) { const t = STAND - r.hold; r.open = Math.max(0, Math.min(1, (t - 1) / 1.3, (r.hold - 1.5) / 1.3)); }
+        if (r.hold <= 0) { r.standing = false; r.open = 0; }
+      } else {
+        const left = stop - r.at, want = r.served ? r.speed : Math.min(r.speed, Math.sqrt(2 * Math.max(0, left)) + .05); r.v += Math.max(-1.6 * dt, Math.min(.9 * dt, want - r.v)); r.at += r.v * dt;
+        if (!r.served && stop - r.at < .06) { r.at = stop; r.served = r.standing = true; r.hold = STAND; r.visit++; r.doors = r.cars.flatMap((_, i) => { const a = stop - i * r.long, k = r.back ? r.l.len - a : a, d = []; for (let n = -4; n <= 4; n++) { const o = r.first + n * r.every; if (Math.abs(o) < r.long / 2 - 1.5) d.push(k + o); } return d; }); }
+        if (r.at > r.l.len + far + 30) { r.at = -40; r.v = r.speed; r.served = stop === undefined; r.hold = 12 + r.visit * 7 % 20; }
+      }
+      const s = r.at; r.paints.forEach((m, i) => m.userData.open.value.set(i === 2 ? -1 : 1, r.open));
       r.cars.forEach((m, i) => {
         const a = s - i * r.long, k = r.back ? r.l.len - a : a, h = r.long * .36; m.visible = false; if (k < h + 24 || k > r.l.len - h - 1) return;
         const p = along(r.l, k - h), q = along(r.l, k + h), y0 = this.railY(p.x, p.z), y1 = this.railY(q.x, q.z); if (y0 === null || y1 === null) return;
         m.visible = true; m.position.set((p.x + q.x) / 2, (y0 + y1) / 2 + .12, (p.z + q.z) / 2); const w = m.userData.turned; m.rotation.y = -Math.atan2(q.z - p.z, q.x - p.x) + (w ? Math.PI : 0); m.rotation.z = Math.atan2(y1 - y0, 2 * h) * (w ? -1 : 1);
       });
     }
-  }
-  /** Platforms on both sides of the tracks under a glass roof. */
-  station(pts, x0, x1, glass) {
-    const l = measure(pts), t = this.map.strips.filter(q => q.shut && q.look === 'viaduct'), g = new Heap(), pane = new THREE.Color(glass), xs = []; for (let s = 0; s < l.len; s += 6) { const p = along(l, s); if (p.x >= x0 && p.x <= x1) xs.push(p); }
-    for (let i = 0; i < xs.length; i++) {
-      const p = xs[i], own = t.find(q => this.inside(q, p.x, p.z)); if (!own) continue; const e = this.across(own, beside(own, p.x, p.z).s), y = this.map.stripY(own, p.x, p.z); if (!e) continue; const nx = -Math.sin(p.dir), nz = Math.cos(p.dir);
-      for (const [o, k] of [[e.lo - 1.7, -1], [e.hi + 1.7, 1]]) {
-        const X = e.p.x + e.nx * o, Z = e.p.z + e.nz * o; this.put(merge([box(6.2, .5, 3.6, 0, .85, 0, 0xa5a29b), box(6.2, .06, .5, 0, 1.12, -k * 1.5, 0xd1a93a), box(.16, 3.4, .16, 0, 2.8, k * 1.4, 0x55606a), box(6.2, .14, .14, 0, 4.5, k * 1.4, 0x55606a)]), X, y, Z, p.dir);
-        if (i % 3 === 1 && !this.map.paved(X, Z)) this.post(X, Z, -.3, y + .6, .4);
-      }
-      this.put(box(6.2, .12, e.hi - e.lo + 8, 0, 5.4, 0, 0x7f8c92), e.p.x + e.nx * (e.lo + e.hi) / 2, y, e.p.z + e.nz * (e.lo + e.hi) / 2, p.dir);
-      if (i) { const q = xs[i - 1]; for (const o of [e.lo - 3.5, e.hi + 3.5]) slab(g, [q.x + nx * o, q.z + nz * o], [p.x + nx * o, p.z + nz * o], y + 1, y + 5.4, y + 1, y + 5.4, pane); }
-    }
-    const m = g.mesh(new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: .06, transparent: true, opacity: .38, side: THREE.DoubleSide })); this.group.add(m);
+    this.stations.update(dt, at);
   }
 }
 

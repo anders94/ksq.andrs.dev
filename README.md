@@ -34,7 +34,7 @@ to fly to are near the top and the end of `tools/build_map.py`.
 | `src/city.js` | ground, water, buildings, paint |
 | `src/shops.js` | shopfronts, awnings, tables, doors |
 | `src/surface.js` | brick, concrete and asphalt pictures, soft shade, window reflections |
-| `src/bridges.js` | bridges, viaducts, underpasses, stations, trains |
+| `src/bridges.js` | bridges, viaducts, underpasses, how trains run |
 | `src/landmarks.js` | MIT buildings modelled by hand |
 | `src/street.js` | trees, lamps, signals, parked cars, docks |
 | `src/traffic.js` | how cars and people move |
@@ -42,6 +42,7 @@ to fly to are near the top and the end of `tools/build_map.py`.
 | `src/people.js` | people: walking, riding, and the player |
 | `src/cyclists.js` | others on bikes, in the lanes |
 | `src/trains.js` | Red and Green Line cars |
+| `src/stations.js` | Charles/MGH and Lechmere, and their passengers |
 | `src/bike.js` | riding, collisions, the view |
 | `src/sky.js`, `src/sound.js`, `src/shapes.js` | light, sound, models |
 | `src/main.js` | the overview, controls and main loop |
