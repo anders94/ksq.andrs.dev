@@ -26,7 +26,7 @@ def look(a):
     n, w, reach, search = a; town, photos, Wall, deep = SHARED; s = Wall(town, w, photos)
     if n in deep: s.deep = deep[n]
     if len(s.views) < 2: return n, [], s.deep
-    s.views = s.views[:14]  # more of nearly the same take long and add little
+    s.views = s.views[:10]  # more of nearly the same take long and add little
     if search: s.depths()
     index = {id(p): k for k, p in enumerate(photos)}; seen = []
     for q, _ in s.views: im, ok, _ = s.flat(q, PX); seen.append((index[id(q)], ok))
@@ -60,6 +60,9 @@ def fit(town, walls, photos, rounds=(1.5, .9, .6), workers=6, say=True):
         for n, d in deep.items():
             for band in (0, 1):
                 for c in range(len(d[0])): cells.setdefault((n, band, c), len(cells))
+        if len(M) < 8:
+            if say: print(f'round {turn_ + 1}: nothing to compare, photos left as they were')
+            return deep
         A = np.array(M, float); i, j, band, si, yi, sj, yj, wn, cell = A.T; i, j, wn, cell, band = (v.astype(int) for v in (i, j, wn, cell, band)); K = len(M); size = 6 * N + len(cells)
         a, n_ = (np.array([w[k] for w in walls])[wn] for k in ('a', 'n'))
         u = np.array([(w['b'] - w['a']) / math.dist(w['a'], w['b']) for w in walls])[wn]; D = np.array([deep[M[k][7]][M[k][2]][min(len(deep[M[k][7]][0]) - 1, int(M[k][3] / math.dist(walls[M[k][7]]['a'], walls[M[k][7]]['b']) * len(deep[M[k][7]][0])))] for k in range(K)])

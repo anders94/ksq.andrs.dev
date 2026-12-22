@@ -28,7 +28,7 @@ to fly to are near the top and the end of `tools/build_map.py`.
 
 ## Street photos
 
-Some walls on Main Street show real photos from [Mapillary](https://www.mapillary.com), CC BY-SA 4.0. The finished pictures are checked in.
+Many walls on Main, Third, First, Binney, Ames, Vassar and Cambridge Streets, Broadway and Massachusetts Avenue show real photos from [Mapillary](https://www.mapillary.com), CC BY-SA 4.0. The finished pictures are checked in.
 To make them again, put a Mapillary client token in `data/raw/mapillary.token` (never checked in) and run, with the part of the map as x0 z0 x1 z1 in metres:
 
     data/raw/venv/bin/pip install opencv-python-headless

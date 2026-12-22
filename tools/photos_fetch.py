@@ -6,7 +6,7 @@
                                             the best photos of the walls in that part of the map, no more than so many MB,
                                             with their 3D points (sfm/) and the outlines of what is in them (det/)
     photos_fetch.py previews (the same)     small copies only, to line up and choose from
-    photos_fetch.py picked MB [ID ...|mid]  full-size copies of those chosen in photos_walls.json, or 2048 wide
+    photos_fetch.py picked MB [mid] [ID ...]  full-size copies of those chosen in photos_walls.json, or 2048 wide
 
 Needs a client token from mapillary.com/dashboard/developers in data/raw/mapillary.token. It goes to
 graph.mapillary.com in a header and nowhere else: not into addresses, not into what is printed.
@@ -170,7 +170,7 @@ def photos(x0, z0, x1, z1, most, street='', each=9, small=False):
     with open(f'{DIR}/images.json') as f: images = json.load(f)
     picks = choose(walls, images, seen(town, walls, images), int(each)); fetch(picks, images, most, small); print(len(walls), 'walls;', len(picks), 'photos chosen', dict(sorted(Counter(year(images[k]) for k in picks).items())))
 def fetch(picks, images, most, small=False, mid=False):
-    [os.makedirs(f'{DIR}/{d}', exist_ok=True) for d in ('img', 'mid', 'small', 'sfm', 'det')]; top = 4e6 if small or mid else LARGE
+    [os.makedirs(f'{DIR}/{d}', exist_ok=True) for d in ('img', 'mid', 'small', 'sfm', 'det')]; top = 1.5e6 if mid else 4e6 if small else LARGE
     def one(k):
         i = images[k]; at, big = f"{DIR}/{'small' if small else 'mid' if mid else 'img'}/{i['id']}.jpg", 'thumb_1024_url' if small else 'thumb_original_url' if i.get('is_pano') and not mid else 'thumb_2048_url'; note = f"{DIR}/det/{i['id']}.json"
         if (os.path.exists(at) or small and os.path.exists(f"{DIR}/img/{i['id']}.jpg")) and os.path.exists(note): return 'had'
@@ -200,9 +200,10 @@ def fetch(picks, images, most, small=False, mid=False):
 def picked(most, *which):
     """Full-size copies of the photos named in photos_walls.json of which there is only a small one: all, or those
     whose numbers end as given. With 'mid', copies 2048 wide of those still without a full-size one."""
+    mid = which[:1] == ('mid',); which = which[mid:]
     with open(f'{DIR}/images.json') as f: images = json.load(f)
-    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'photos_walls.json')) as f: ends = tuple({e for w in json.load(f)['walls'] for e in w.get('photos', []) if which in ((), ('mid',)) or e in which})
-    fetch([k for k, i in enumerate(images) if i['id'].endswith(ends) and os.path.exists(f"{DIR}/small/{i['id']}.jpg") and not os.path.exists(f"{DIR}/img/{i['id']}.jpg")], images, most, mid=which == ('mid',))
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'photos_walls.json')) as f: ends = tuple({e for w in json.load(f)['walls'] for e in w.get('photos', []) if not which or e in which})
+    fetch([k for k, i in enumerate(images) if i['id'].endswith(ends) and os.path.exists(f"{DIR}/small/{i['id']}.jpg") and not os.path.exists(f"{DIR}/img/{i['id']}.jpg")], images, most, mid=mid)
 
 if __name__ == '__main__':
     what = sys.argv[1] if len(sys.argv) > 1 else ''

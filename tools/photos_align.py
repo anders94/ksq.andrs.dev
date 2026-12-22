@@ -3,10 +3,10 @@
 A set of photos comes with the points it was solved from. Those on buildings should lie on our walls and those on
 the ground at the foot of them, so around each photo the set is slid, turned and stretched a little until they do.
 """
-import glob, json, math, os, zlib
+import concurrent.futures as cf, glob, hashlib, json, math, os, pickle, zlib
 from collections import defaultdict
 import cv2, numpy as np
-from walls import KX, KZ, RAW, xz
+from walls import KX, KZ, MAP, RAW, xz
 
 DIR = os.path.join(RAW, 'mapillary'); CELL = .2  # metres a square, in the picture of how far the nearest wall is
 
@@ -68,15 +68,18 @@ def load():
         with open(p) as f: sets[json.load(f)['sfm']].append(images[k])
     return sets
 
-def align(town, near=45, say=True):
-    field, out, lost = Field(town), [], []
-    for name, want in load().items():
+FIELD = None
+def ready(town): global FIELD; FIELD = Field(town); cv2.setNumThreads(1)
+def place(a):
+    """One set of photos, put where it fits the walls best: the photos placed, and those that could not be."""
+    name, want, near = a; field, out, lost = FIELD, [], []
+    for _ in (1,):
         try:
             with open(f'{DIR}/sfm/{name}.z', 'rb') as f: rec = json.loads(zlib.decompress(f.read()))
         except (FileNotFoundError, zlib.error): lost += [(i['id'], 'no points') for i in want]; continue
         for r in rec if isinstance(rec, list) else [rec]:
             o = r['reference_lla']; ox, oz = xz(o['longitude'], o['latitude']); K = np.array([[1, 0, 0], [0, 0, 1], [0, -1, 0]], float)  # east, north, up to x, y up, z south
-            pts = np.array([p['coordinates'] for p in r['points'].values()], float).reshape(-1, 3) @ K.T + [ox, 0, oz]; hue = np.array([p['color'] for p in r['points'].values()], float).reshape(-1, 3); leaf = (hue[:, 1] > hue[:, 0] * 1.03) & (hue[:, 1] > hue[:, 2] * 1.12); when = {(s['skey'], round(s['capture_time'] * 1000)): s for s in r['shots'].values()}; mine = []
+            pts = np.array([p['coordinates'] for p in r['points'].values()], float).reshape(-1, 3) @ K.T + [ox, 0, oz]; hue = np.array([p['color'] for p in r['points'].values()], float).reshape(-1, 3); leaf = (hue[:, 1] > hue[:, 0] * 1.03) & (hue[:, 1] > hue[:, 2] * 1.12); when = {(s['skey'], round(s['capture_time'] * 1000)): s for s in r['shots'].values() if 'skey' in s}; mine = []
             for i in want:
                 s = when.get((i['sequence'], i['captured_at'])) or next((s for (k, t), s in when.items() if k == i['sequence'] and abs(t - i['captured_at']) < 40), None)
                 if s: R = turn(s['rotation']); mine.append((i, s, R @ K.T, (-R.T @ np.array(s['translation'])) @ K.T + [ox, 0, oz]))
@@ -100,6 +103,25 @@ def align(town, near=45, say=True):
                 spin = np.array([[math.cos(a), 0, -math.sin(a)], [0, 1, 0], [math.sin(a), 0, math.cos(a)]])  # turns places in the map
                 high = hold[i['sequence']]; high = tall if tall and abs(tall - high) < .35 else high
                 q = Photo(i, r['cameras'][s['camera']], R @ spin.T, np.array([c[0] + v[0], high, c[2] + v[1]]), name); q.moved, q.miss, q.share, q.points, q.tall = v, float(d[d < 1].mean()) if (d < 1).any() else 9., float((d < .5).mean()), len(p), tall; out.append(q)
+    return out, lost
+def align(town, near=45, say=True):
+    """All photos that have been fetched. A set is placed once and kept, until it, the map or this file changes."""
+    with open(__file__, 'rb') as f: code = f.read()
+    with open(MAP, 'rb') as f: code += f.read()
+    code = hashlib.sha256(code).hexdigest(); sets = [(k, v, near) for k, v in load().items()]; os.makedirs(f'{DIR}/placed', exist_ok=True); known = {}
+    for name, want, _ in sets:
+        try:
+            with open(f'{DIR}/placed/{name}.pkl', 'rb') as f: old = pickle.load(f)
+            if old[0] == (code, near, sorted(i['id'] for i in want)): known[name] = old[1]
+        except (FileNotFoundError, EOFError, pickle.UnpicklingError): pass
+    todo = sorted((s for s in sets if s[0] not in known), key=lambda s: -len(s[1]))
+    if todo:
+        with cf.ProcessPoolExecutor(8, initializer=ready, initargs=(town,)) as ex:
+            for (name, want, _), got in zip(todo, ex.map(place, todo)):
+                known[name] = got; at = f'{DIR}/placed/{name}.{os.getpid()}'
+                with open(at, 'wb') as f: pickle.dump(((code, near, sorted(i['id'] for i in want)), got), f)
+                os.replace(at, f'{DIR}/placed/{name}.pkl')
+    out, lost = [q for s in sets for q in known[s[0]][0]], [o for s in sets for o in known[s[0]][1]]
     # The camera was carried at one height all along a walk or a drive, whichever set its photos fell into.
     tall = {k: np.median([q.tall for q in out if q.i['sequence'] == k and q.tall]) for k in {q.i['sequence'] for q in out}}; walks = {k: v if v < 2.7 else 2.3 for k, v in tall.items()}
     for q in out: h = walks[q.i['sequence']]; q.c[1] = q.tall if q.tall and abs(q.tall - h) < .3 else h

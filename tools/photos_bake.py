@@ -86,14 +86,15 @@ class Wall:
         while self.first < 3.7 and self.first + fh <= w['h'] + .1: self.first += fh
         self.top = min(w['h'], 20); self.top = self.top if self.top == w['h'] or fh > 6 else math.floor(self.top / fh + .01) * fh; self.first = min(self.first, self.top); n = max(1, round(self.l / 8)); self.deep = [np.zeros(n), np.zeros(n)]; self.sure = 0  # by stretches, for the ground floor and above
         # Every three metres: how good each photo is for that stretch.
-        n = max(1, round(self.l / 3)); mids = (np.arange(n) + .5) / n * self.l; good = np.zeros((len(photos), n)); y = min(4, self.top / 2)
+        n = max(1, round(self.l / 3)); mids = (np.arange(n) + .5) / n * self.l; good = np.zeros((len(photos), n)); aged = np.zeros(len(photos), bool); y = min(4, self.top / 2)
         for k, q in enumerate(photos):
             v = q.c[[0, 2]] - (self.a + self.u * mids[:, None]); out = v @ self.n; d = np.sqrt((v ** 2).sum(1) + (y - q.c[1]) ** 2); slant = out / d
             if not ((out > 1.2) & (d < 40) & (slant > .28)).any(): continue
             g = picture(q.id); big = max(g.shape); fine = (big / 2 / math.pi if q.ball else q.cam.get('focal', q.cam.get('focal_x', .85)) * big) / d; x, z, ahead = q.see(np.column_stack((self.a[0] + self.u[0] * mids, np.full(n, y), self.a[1] + self.u[1] * mids)), g.shape[1], g.shape[0])
             year = time.gmtime(q.i['captured_at'] / 1000).tm_year; ok = np.isfinite(x) & (x > 0) & (x < g.shape[1]) & (z > 0) & (z < g.shape[0]) & (out > 1.2) & (d < 40) & (slant > .28)
             for m in np.flatnonzero(ok): ok[m] = town.clear(tuple(self.a + self.u * mids[m] + self.n * .05), tuple(q.c[[0, 2]]))
-            good[k] = ok * np.minimum(1, fine * slant / PX) * slant * (.4 + .6 * (q.i.get('quality_score') or .4)) * (1 if year >= 2022 else .7 if year == 2021 else .12 if not chosen else 1)
+            aged[k] = year < 2021; good[k] = ok * np.minimum(1, fine * slant / PX) * slant * (.4 + .6 * (q.i.get('quality_score') or .4)) * (1 if year >= 2022 else .7 if year == 2021 else .12 if not chosen else 1)
+        if aged.any() and not chosen and good[~aged].max(initial=0) < .1: good[aged] *= 5  # nothing newer: then the old ones will do
         want = set()
         for m in range(n):
             took = []
@@ -365,6 +366,7 @@ def views(name, path, most=7):
             cv2.putText(im, f'{n}: {q.id[-6:]} {y.tm_year % 100}-{y.tm_mon} {v.mean():.2f} l{im[im.max(2) > 0].mean() if im.any() else 0:.0f}', (2, 12), 0, .42, (0, 255, 255), 1); row.append(im)
         if not got or max(g[0] for g in got) < .12: continue
         row += [np.zeros((190, 328, 3), np.uint8)] * (most - len(row)); rows.append(np.hstack(row))
+    if not rows: print('no photo shows enough of any wall here'); return
     cv2.imwrite(path, np.vstack(rows), [cv2.IMWRITE_JPEG_QUALITY, 88])
 def join():
     done = []
