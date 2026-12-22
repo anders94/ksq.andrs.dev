@@ -15,6 +15,9 @@ body { color: #f2efe8; font: 500 15px/1.45 system-ui, sans-serif; user-select: n
 #bar { position: absolute; left: 50%; bottom: max(14px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; width: max-content; max-width: 96vw; }
 #bar button, dialog button { pointer-events: auto; border: 0; border-radius: 9px; padding: 6px 11px; background: #0d0f12a8; color: inherit; font: inherit; font-size: 13px; cursor: pointer; }
 #bar button:hover, #bar button:focus-visible { background: #0d0f12; outline: none; }
+#photos { position: absolute; right: max(14px, env(safe-area-inset-right)); bottom: max(14px, env(safe-area-inset-bottom)); display: flex; gap: 6px; align-items: center; pointer-events: auto; padding: 4px 9px; border-radius: 9px; background: #0d0f12a8; color: inherit; font-size: 12px; text-decoration: none; }
+#photos[hidden] { display: none; }
+#sources { max-height: 12em; overflow: auto; padding-left: 1.2em; font-size: 13px; }
 kbd { font: 600 11px ui-monospace, monospace; padding: 1px 5px; border-radius: 4px; background: #ffffff2b; margin-right: 3px; }
 #toast { position: absolute; left: 50%; top: 14%; transform: translateX(-50%); max-width: 86vw; padding: 10px 20px; border-radius: 14px; background: #0d0f12b8; text-align: center; opacity: 0; transition: opacity .4s; white-space: pre-line; }
 #toast.on { opacity: 1; }

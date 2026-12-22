@@ -1,0 +1,9 @@
+The .webp pictures in this folder are made from street photos by Mapillary contributors
+(https://www.mapillary.com), licensed CC BY-SA 4.0: https://creativecommons.org/licenses/by-sa/4.0/
+
+Changes made: flattened onto the walls, joined, recoloured, people and vehicles removed, gaps filled.
+These pictures are offered under the same licence, CC BY-SA 4.0. The photos used, with their authors,
+are listed under "sources" in ../data/photos.json and in the game's credits. Each one can be seen at
+https://www.mapillary.com/app/?pKey=<id>
+
+mapillary.svg is Mapillary's own logo, shown to credit them. It is not covered by the licence above.

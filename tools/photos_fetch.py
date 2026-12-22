@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""Street photos from Mapillary (CC BY-SA), for the walls along the main streets.
+
+    photos_fetch.py survey                  what there is: writes data/raw/mapillary/images.json, coverage.png and samples.jpg
+    photos_fetch.py photos x0 z0 x1 z1 MB   the best photos of the walls in that part of the map, no more than so many MB,
+                                            with their 3D points (sfm/) and the outlines of what is in them (det/)
+
+Needs a client token from mapillary.com/dashboard/developers in data/raw/mapillary.token. It goes to
+graph.mapillary.com in a header and nowhere else: not into addresses, not into what is printed.
+"""
+import concurrent.futures as cf, json, math, os, shutil, sys, time, urllib.error, urllib.parse, urllib.request
+from collections import Counter, defaultdict
+import cv2, numpy as np
+from shapely.geometry import LineString, box
+from shapely.ops import unary_union
+sys.dont_write_bytecode = True
+from walls import FAR, MAIN, RAW, Town, lonlat, xz
+
+DIR, API, AGENT = os.path.join(RAW, 'mapillary'), 'https://graph.mapillary.com/', 'city-map-build/1.0'
+FIELDS = 'id,geometry,computed_geometry,computed_rotation,computed_compass_angle,compass_angle,computed_altitude,camera_parameters,camera_type,captured_at,width,height,is_pano,quality_score,on_foot,sequence,merge_cc,creator'
+KEEP_FREE, LIMIT = 4e9, 2000
+
+class NoEntry(Exception): pass
+def token():
+    try:
+        with open(os.path.join(RAW, 'mapillary.token')) as f: t = f.read().strip()
+    except FileNotFoundError: t = ''
+    if not t: sys.exit('No token: put a Mapillary client token in data/raw/mapillary.token')
+    return t
+class Stay(urllib.request.HTTPRedirectHandler):  # a redirect would carry the token along
+    def redirect_request(self, *a): return None
+ask_ = urllib.request.build_opener(Stay)
+def ask(path, **q):
+    """The API's answer. Raises ValueError with its message if it says no."""
+    r = urllib.request.Request(API + path + '?' + urllib.parse.urlencode(q), headers={'Authorization': 'OAuth ' + KEY, 'User-Agent': AGENT})
+    for wait in (2, 5, 12, 25, None):
+        try:
+            with ask_.open(r, timeout=60) as f: return json.load(f)
+        except urllib.error.HTTPError as e:
+            try: err = json.loads(e.read()).get('error', {})
+            except ValueError: err = {}
+            if e.code in (401, 403) or err.get('code') == 190: raise NoEntry(f"Mapillary did not accept the token ({e.code}): {err.get('message', '')}"[:200].replace(KEY, '***')) from None
+            if err.get('code') == 100 or wait is None: raise ValueError(f"{e.code} {err.get('message', '')}"[:200].replace(KEY, '***')) from None
+        except (urllib.error.URLError, TimeoutError) as e:
+            if wait is None: raise ValueError('no answer from Mapillary') from None
+        time.sleep(wait)
+def download(url, most=60e6):
+    """A picture from Mapillary's own stores. No token goes along."""
+    host = urllib.parse.urlparse(url)
+    if host.scheme != 'https' or not host.hostname.endswith(('.fbcdn.net', '.mapillary.com')): raise ValueError('unexpected address for a picture: ' + str(host.hostname))
+    if shutil.disk_usage(RAW).free < KEEP_FREE: sys.exit('Stopped: less than 4 GB left on the disk')
+    with urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': AGENT}), timeout=60) as f: b = f.read(int(most) + 1)
+    if len(b) > most: raise ValueError('picture too large')
+    return b
+
+def search(b, depth=0):
+    """All photos in a box of degrees (west, south, east, north), in quarters where there are too many."""
+    try:
+        got = ask('images', fields=FIELDS, bbox=','.join(f'{v:.6f}' for v in b), limit=LIMIT)['data']
+        if len(got) < LIMIT: return got
+        why = 'full'
+    except ValueError as e: got, why = [], str(e)
+    if depth > 5: print('gave up on a box:', why, file=sys.stderr); return got
+    w, s, e, n = b; x, y = (w + e) / 2, (s + n) / 2
+    return [i for q in ((w, s, x, y), (x, s, e, y), (w, y, x, n), (x, y, e, n)) for i in search(q, depth + 1)]
+
+def camera(i):
+    """Where a photo was taken and what it takes in: x, z, the middle of the view as a direction, half its width in radians."""
+    g = i.get('computed_geometry') or i.get('geometry')
+    if not g: return None
+    x, z = xz(*g['coordinates'][:2]); a = math.radians(i.get('computed_compass_angle', i.get('compass_angle')) or 0)
+    if i.get('is_pano') or i.get('camera_type') in ('spherical', 'equirectangular'): half = math.pi
+    else: f = (i.get('camera_parameters') or [.85])[0] or .85; half = math.atan(.5 * i['width'] / max(i['width'], i['height']) / f)
+    return x, z, math.sin(a), -math.cos(a), half
+def solved(i): return bool(i.get('computed_geometry') and i.get('computed_rotation') and (i.get('camera_parameters') or i.get('is_pano')))
+
+def seen(town, walls, images, step=2, near=4, far=30, slant=60):
+    """For each wall, every `step` metres along it, the photos that look at it: lists of (index of the photo, distance, slant in degrees)."""
+    cams = [camera(i) for i in images]; ok = [k for k, c in enumerate(cams) if c]; C = np.array([cams[k] for k in ok], float).reshape(-1, 5); out = []
+    for w in walls:
+        l = math.dist(w['a'], w['b']); n = max(1, round(l / step)); spots = []
+        for t in (np.arange(n) + .5) / n:
+            p = w['a'] + (w['b'] - w['a']) * t; v = C[:, :2] - p; d = np.hypot(*v.T); face = v @ w['n'] / np.maximum(d, .01)
+            look = -(v * C[:, 2:4]).sum(1) / np.maximum(d, .01)
+            hit = np.flatnonzero((d > near) & (d < far) & (face > math.cos(math.radians(slant))) & (look > np.cos(np.minimum(C[:, 4], math.pi)) - 1e-6))
+            hit = hit[np.argsort(d[hit] / face[hit])][:40]  # squarest and nearest first
+            spots.append([(ok[h], float(d[h]), math.degrees(math.acos(min(1, face[h])))) for h in hit if town.clear(p, tuple(C[h, :2]))][:12])
+        out.append(spots)
+    return out
+
+def report(town, walls, images, views):
+    year = lambda k: time.gmtime(images[k]['captured_at'] / 1000).tm_year; street = defaultdict(lambda: np.zeros(4)); used = set()
+    for w, spots in zip(walls, views):
+        l = math.dist(w['a'], w['b']) / len(spots)
+        for s in spots:
+            good = [k for k, *_ in s if solved(images[k])]; used.update(good)
+            street[w['street']] += l * np.array([1, len(good) >= 1, len(good) >= 3, any(year(k) >= 2021 for k in good)])
+    print(f"{len(images)} photos, {sum(map(solved, images))} with a solved position, {sum(bool(i.get('is_pano')) for i in images)} all-round; {len(used)} look at a wall we want")
+    print('by year', dict(sorted(Counter(year(k) for k in range(len(images))).items())))
+    print('of those used:', dict(sorted(Counter(year(k) for k in used).items())), 'people', len({images[k]['creator']['username'] for k in used if images[k].get('creator')}))
+    print(f"{'street':24}{'wall m':>8}{'1+ photo':>10}{'3+':>7}{'2021 on':>9}")
+    for n, v in sorted(street.items(), key=lambda e: -e[1][0]) + [('all', sum(street.values(), np.zeros(4)))]: print(f'{n:24}{v[0]:8.0f}' + ''.join(f'{100 * x / max(v[0], 1):{c}.0f}%' for x, c in zip(v[1:], (9, 6, 8))))
+def picture(town, walls, images, views, path, scale=1.1):
+    x0, z0, x1, z1 = town.box; at = lambda p: (round((p[0] - x0) * scale), round((p[1] - z0) * scale)); g = np.full((int((z1 - z0) * scale), int((x1 - x0) * scale), 3), 245, np.uint8)
+    for p in town.solid: cv2.fillPoly(g, [np.array([at(q) for q in p.exterior.coords])] if p.geom_type == 'Polygon' else [np.array([at(q) for q in o.exterior.coords]) for o in p.geoms], (222, 222, 222))
+    for i in images:
+        c = camera(i)
+        if c: cv2.circle(g, at(c), 1, (200, 150, 90), -1)
+    for w, spots in zip(walls, views):
+        for k, s in enumerate(spots):
+            n = sum(solved(images[i]) for i, *_ in s); a, b = (w['a'] + (w['b'] - w['a']) * t / len(spots) for t in (k, k + 1))
+            cv2.line(g, at(a), at(b), (60, 60, 220) if n < 1 else (40, 170, 240) if n < 3 else (70, 160, 40), 4)  # red none, orange one or two, green three or more
+    cv2.imwrite(path, g)
+
+def samples(walls, images, views, path, count=12):
+    """The best photo at each of a dozen places, Main Street first."""
+    picks = []
+    for want in ('Main Street', None):
+        for w, spots in sorted(zip(walls, views), key=lambda e: -math.dist(e[0]['a'], e[0]['b'])):
+            if want and w['street'] != want: continue
+            s = [v for v in spots[len(spots) // 2] if solved(images[v[0]])]; c = max(s, key=lambda v: (images[v[0]].get('quality_score') or .4) - v[2] / 120 - v[1] / 90, default=None)
+            if c and all(math.dist(camera(images[c[0]])[:2], camera(images[k])[:2]) > 35 for k in picks): picks.append(c[0])
+            if len(picks) >= (count * 2 // 3 if want else count): break
+    def one(k):
+        i = images[k]; b = download(ask(i['id'], fields='thumb_1024_url')['thumb_1024_url']); g = cv2.imdecode(np.frombuffer(b, np.uint8), cv2.IMREAD_COLOR); s = min(640 / g.shape[1], 420 / g.shape[0]); g = cv2.resize(g, None, fx=s, fy=s, interpolation=cv2.INTER_AREA)
+        t = np.zeros((450, 640, 3), np.uint8); t[:g.shape[0], :g.shape[1]] = g; cv2.putText(t, f"{time.strftime('%Y-%m', time.gmtime(i['captured_at'] / 1000))}  {i['width']}x{i['height']}{' 360' if i.get('is_pano') else ''}  q {i.get('quality_score') or 0:.2f}  {i['id']}", (6, 442), cv2.FONT_HERSHEY_SIMPLEX, .5, (255, 255, 255), 1, cv2.LINE_AA); return t
+    with cf.ThreadPoolExecutor(4) as ex: t = list(ex.map(one, picks))
+    if t: t += [np.zeros_like(t[0])] * (-len(t) % 3); cv2.imwrite(path, np.vstack([np.hstack(t[i:i + 3]) for i in range(0, len(t), 3)]), [cv2.IMWRITE_JPEG_QUALITY, 85])
+
+def survey():
+    town = Town(); walls = town.walls(); print(len(walls), 'walls,', round(sum(math.dist(w['a'], w['b']) for w in walls)), 'm'); os.makedirs(DIR, exist_ok=True)
+    x0, z0, x1, z1 = town.box; area = unary_union([LineString([w['a'], w['b']]).buffer(FAR) for w in walls]); size = 200
+    cells = [b for x in np.arange(x0, x1, size) for z in np.arange(z0, z1, size) if (b := box(x, z, min(x + size, x1), min(z + size, z1))).intersects(area)]
+    have = f'{DIR}/images.json'
+    def one(c): a, b, d, e = c.bounds; w, n = lonlat(a, b); q, s = lonlat(d, e); return search((w, s, q, n))
+    if os.path.exists(have):  # delete it to ask again
+        with open(have) as f: images = json.load(f)
+    else:
+        with cf.ThreadPoolExecutor(12) as ex: images = list({i['id']: i for got in ex.map(one, cells) for i in got}.values())
+        with open(have, 'w') as f: json.dump(images, f, separators=(',', ':'))
+    views = seen(town, walls, images); report(town, walls, images, views); picture(town, walls, images, views, f'{DIR}/coverage.png'); samples(walls, images, views, f'{DIR}/samples.jpg')
+
+def year(i): return time.gmtime(i['captured_at'] / 1000).tm_year
+def sharp(i, d): return (max(i['width'], i['height']) / (2 * math.pi) if i.get('is_pano') else (i.get('camera_parameters') or [.85])[0] * min(2048, max(i['width'], i['height']))) / d
+def worth(i, d, slant):
+    """How much a photo is worth for a spot on a wall: sharp, square on, good, and recent."""
+    new = year(i); return min(1, sharp(i, d) / 60) * math.cos(math.radians(slant)) ** 1.5 * (.35 + (i.get('quality_score') or .4)) * (1 if new >= 2022 else .8 if new == 2021 else .15)
+def choose(walls, images, views, each=9):
+    """Photos such that every spot has its best few, taking those that serve many spots first."""
+    want = [sorted(((worth(images[k], d, a), k) for k, d, a in s if solved(images[k])), reverse=True)[:each * 2] for spots in views for s in spots]; got, need = [], [each] * len(want)
+    while True:
+        gain = defaultdict(float)
+        for s, n in zip(want, need):
+            if n > 0:
+                for v, k in s:
+                    if k not in got: gain[k] += v * n / each
+        if not gain or max(gain.values()) < .3: return got
+        k = max(gain, key=gain.get); got.append(k)
+        for j, s in enumerate(want): need[j] -= any(k == o for _, o in s)
+def photos(x0, z0, x1, z1, most):
+    town = Town(); walls = [w for w in town.walls() if x0 <= (w['a'][0] + w['b'][0]) / 2 <= x1 and z0 <= (w['a'][1] + w['b'][1]) / 2 <= z1]
+    with open(f'{DIR}/images.json') as f: images = json.load(f)
+    picks = choose(walls, images, seen(town, walls, images)); size = [0]; [os.makedirs(f'{DIR}/{d}', exist_ok=True) for d in ('img', 'sfm', 'det')]
+    def one(k):
+        i = images[k]; at, big = f"{DIR}/img/{i['id']}.jpg", 'thumb_original_url' if i.get('is_pano') else 'thumb_2048_url'; note = f"{DIR}/det/{i['id']}.json"
+        if os.path.exists(at) and os.path.exists(note): return 'had'
+        if size[0] > most * 1e6: return 'over the limit'
+        try:
+            d = ask(i['id'], fields=f'{big},sfm_cluster,detections.value,detections.geometry'); c = d['sfm_cluster']; points = f"{DIR}/sfm/{c['id']}.z"
+            if not os.path.exists(points):
+                b = download(c['url']); part = f"{points}.{i['id']}"
+                with open(part, 'wb') as f: f.write(b)
+                os.replace(part, points)
+            b = download(d[big]); size[0] += len(b)
+            with open(at, 'wb') as f: f.write(b)
+            with open(note, 'w') as f: json.dump(dict(sfm=str(c['id']), what=[[q['value'], q['geometry']] for q in d.get('detections', {}).get('data', [])]), f)
+            return 'new'
+        except (ValueError, KeyError, OSError) as e: return repr(e)[:90]
+    with cf.ThreadPoolExecutor(8) as ex: how = Counter(ex.map(one, picks))
+    print(len(walls), 'walls;', len(picks), 'photos chosen', dict(sorted(Counter(year(images[k]) for k in picks).items())), dict(how), f'{size[0] / 1e6:.0f} MB')
+
+if __name__ == '__main__':
+    if sys.argv[1:] != ['survey'] and not (len(sys.argv) == 7 and sys.argv[1] == 'photos'): sys.exit(__doc__)
+    KEY = token()
+    try: survey() if sys.argv[1] == 'survey' else photos(*map(float, sys.argv[2:]))
+    except NoEntry as e: sys.exit(str(e))

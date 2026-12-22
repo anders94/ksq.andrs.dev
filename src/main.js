@@ -9,6 +9,7 @@ import { Street } from './street.js';
 import { Traffic } from './traffic.js';
 import { Bike } from './bike.js';
 import { surfaces, Mirror } from './surface.js';
+import { loadPhotos, Photos } from './photos.js';
 import { Sound } from './sound.js';
 
 const $ = s => document.querySelector(s), canvas = $('#view'), touch = matchMedia('(pointer: coarse)').matches, still = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -17,11 +18,12 @@ const breath = () => new Promise(r => setTimeout(r));
 async function begin() {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap; renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(62, 1, .06, 9000), map = await loadMap(); await breath();
+  const wait = loadPhotos(), scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(62, 1, .06, 9000), map = await loadMap(), photos = new Photos(await wait, map, scene, renderer, touch); await breath();
   surfaces(map); await breath(); const sky = new Sky(renderer, scene), mirror = new Mirror(renderer, scene, touch ? 128 : 256); const land_ = ground(map), haze = () => land_.userData.haze.color.copy(scene.fog.color); haze(); scene.add(land_, water(map), paint(map)); const bridges = new Bridges(map, scene, land_.userData.mat); await breath();
   const town = buildings(map); scene.add(town, landmarks(map, town.userData.mat)); await breath();
   const street = new Street(map, scene), traffic = new Traffic(map, street, scene, touch ? 34 : 64, touch ? 70 : 140, touch ? 14 : 28), bike = new Bike(map, scene), sound = new Sound(); const shops = new Shops(map, scene, town.userData.mat, street); street.posts = [...bridges.posts, ...shops.posts];
 
+  photos.credit($('#photos'), $('#sources'));
   // ---------------------------------------------------------------- state
   let mode = 'map', t = 0, fly = null, name = '', toastTimer; const keys = new Set(), eye = { x: 60, z: 140, far: 1250, turn: -.35, tip: .82 }, been = new Set(JSON.parse(localStorage.getItem('been') ?? '[]')), hold = { on: false, x: 0, y: 0 }, stick = { go: 0, turn: 0 };
   const toast = (s, ms = 3500) => { const e = $('#toast'); e.textContent = s; e.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => e.classList.remove('on'), ms); };
@@ -116,7 +118,7 @@ async function begin() {
       if (fly.t >= 1) { const f = fly.then; fly = null; f(); }
     } else if (mode === 'map') { const s = eye.far * dt * .7; if (keys.has('ArrowLeft') || keys.has('KeyA')) eye.x -= s; if (keys.has('ArrowRight') || keys.has('KeyD')) eye.x += s; if (keys.has('ArrowUp') || keys.has('KeyW')) eye.z -= s; if (keys.has('ArrowDown') || keys.has('KeyS')) eye.z += s; bound(); overlook(); }
     else bike.see(camera, t);
-    const close = mode !== 'map', at = close ? bike.at : v.set(eye.x, 0, eye.z).clone(); street.update(at, t, dt); bridges.update(dt, at);
+    const close = mode !== 'map', at = close ? bike.at : v.set(eye.x, 0, eye.z).clone(); photos.update(at, close); street.update(at, t, dt); bridges.update(dt, at);
     const near = camera.position.y > 60 ? 4 : .06; if (camera.near !== near) { camera.near = near; camera.updateProjectionMatrix(); }
     const reach = close ? 95 : Math.min(900, eye.far * .75), sc = sky.sun.shadow.camera; if (Math.abs(sc.right - reach) > reach * .1) { sc.left = sc.bottom = -reach; sc.right = sc.top = reach; sc.updateProjectionMatrix(); }
     sky.follow(at, camera.position.y); mirror.update(at, close ? bike.y : 0, dt, [bike.group], mode === 'ride' && ratio > .85); renderer.render(scene, camera); if (mode === 'map') tags(); else if (count++ % 3 === 0) little();
@@ -130,6 +132,6 @@ async function begin() {
   };
   show('map'); overlook(); street.update(new THREE.Vector3(eye.x, 0, eye.z), 0, 0, true); draw(0); $('#cover').classList.add('gone');
   renderer.setAnimationLoop(frame);
-  if (import.meta.env.DEV) window.game = { shops, mirror, map, bridges, bike, sky, traffic, street, eye, camera, renderer, scene, keys, act, land, step, draw, get mode() { return mode; } };
+  if (import.meta.env.DEV) window.game = { photos, shops, mirror, map, bridges, bike, sky, traffic, street, eye, camera, renderer, scene, keys, act, land, step, draw, get mode() { return mode; } };
 }
 begin().catch(e => { console.error(e); $('#cover span').textContent = navigator.onLine === false ? 'You seem to be offline.' : `The streets could not be built: ${e.message}`; });

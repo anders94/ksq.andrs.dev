@@ -26,6 +26,21 @@ to fly to are near the top and the end of `tools/build_map.py`.
 - Shops and mapped entrances: OpenStreetMap, so the names are real but the look of each front is made up. Most house doors are guessed: one each, facing the nearest street.
 - Kerbs, sidewalks, building heights, street trees: City of Cambridge GIS, PDDL 1.0.
 
+## Street photos
+
+Some walls on Main Street show real photos from [Mapillary](https://www.mapillary.com), CC BY-SA 4.0. The finished pictures are checked in.
+To make them again, put a Mapillary client token in `data/raw/mapillary.token` (never checked in) and run, with the part of the map as x0 z0 x1 z1 in metres:
+
+    data/raw/venv/bin/pip install opencv-python-headless
+    data/raw/venv/bin/python tools/photos_fetch.py survey
+    data/raw/venv/bin/python tools/photos_fetch.py photos -140 -60 110 60 125      # at most 125 MB
+    data/raw/venv/bin/python tools/photos_bake.py -140 -60 110 60 sheet.jpg        # look at the sheet
+
+- Each run of `photos_bake.py` replaces all the pictures, so give it the whole area wanted.
+- Bad pieces are listed in `tools/photos_skip.json`; those walls stay drawn.
+- `public/photos/LICENSE.txt` has the licence. The logo and link on screen are a condition of using the photos.
+- Without `public/data/photos.json` every wall is drawn, as before.
+
 ## Code
 
 | File | What it does |
@@ -33,6 +48,7 @@ to fly to are near the top and the end of `tools/build_map.py`.
 | `src/map.js` | reads the map; walls, streets and floor for everything else |
 | `src/city.js` | ground, water, buildings, paint |
 | `src/shops.js` | shopfronts, awnings, tables, doors |
+| `src/photos.js` | street photos on the walls |
 | `src/surface.js` | brick, concrete and asphalt pictures, soft shade, window reflections |
 | `src/bridges.js` | bridges, viaducts, underpasses, how trains run |
 | `src/landmarks.js` | MIT buildings modelled by hand |
