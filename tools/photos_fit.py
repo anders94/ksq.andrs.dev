@@ -26,6 +26,7 @@ def look(a):
     n, w, reach, search = a; town, photos, Wall, deep = SHARED; s = Wall(town, w, photos)
     if n in deep: s.deep = deep[n]
     if len(s.views) < 2: return n, [], s.deep
+    s.views = s.views[:14]  # more of nearly the same take long and add little
     if search: s.depths()
     index = {id(p): k for k, p in enumerate(photos)}; seen = []
     for q, _ in s.views: im, ok, _ = s.flat(q, PX); seen.append((index[id(q)], ok))

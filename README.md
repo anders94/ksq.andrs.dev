@@ -34,6 +34,8 @@ To make them again, put a Mapillary client token in `data/raw/mapillary.token` (
     data/raw/venv/bin/pip install opencv-python-headless
     data/raw/venv/bin/python tools/photos_fetch.py survey
     data/raw/venv/bin/python tools/photos_fetch.py photos -1130 -150 560 90 480 "Main Street" 5   # at most 480 MB, 5 a spot
+    data/raw/venv/bin/python tools/photos_fetch.py previews 160 -1080 580 -20 170 "Third Street" 8   # or small copies first,
+    data/raw/venv/bin/python tools/photos_fetch.py picked 100              # then full-size ones of those chosen (add mid for 2048 wide)
     data/raw/venv/bin/python tools/photos_bake.py views west1 views.jpg    # the photos to choose from, for one part
     data/raw/venv/bin/python tools/photos_bake.py part west1 sheet.jpg     # flattens them; look at the sheet
     data/raw/venv/bin/python tools/photos_bake.py join                     # puts all parts in the game

@@ -5,6 +5,8 @@
     photos_fetch.py photos x0 z0 x1 z1 MB [street] [each]
                                             the best photos of the walls in that part of the map, no more than so many MB,
                                             with their 3D points (sfm/) and the outlines of what is in them (det/)
+    photos_fetch.py previews (the same)     small copies only, to line up and choose from
+    photos_fetch.py picked MB [ID ...|mid]  full-size copies of those chosen in photos_walls.json, or 2048 wide
 
 Needs a client token from mapillary.com/dashboard/developers in data/raw/mapillary.token. It goes to
 graph.mapillary.com in a header and nowhere else: not into addresses, not into what is printed.
@@ -28,6 +30,9 @@ def token():
     except FileNotFoundError: t = ''
     if not t: sys.exit('No token: put a Mapillary client token in data/raw/mapillary.token')
     return t
+GOT, ROOM = [0, 0], threading.Lock()  # bytes received, and those that may still come from what is under way
+def count(n):
+    with ROOM: GOT[0] += n
 class Stay(urllib.request.HTTPRedirectHandler):  # a redirect would carry the token along
     def redirect_request(self, *a): return None
 ask_ = urllib.request.build_opener(Stay)
@@ -36,7 +41,8 @@ def ask(path, **q):
     r = urllib.request.Request(API + path + '?' + urllib.parse.urlencode(q), headers={'Authorization': 'OAuth ' + KEY, 'User-Agent': AGENT})
     for wait in (2, 5, 12, 25, None):
         try:
-            with ask_.open(r, timeout=60) as f: return json.load(f)
+            with ask_.open(r, timeout=60) as f: b = f.read()
+            count(len(b)); return json.loads(b)
         except urllib.error.HTTPError as e:
             try: err = json.loads(e.read()).get('error', {})
             except ValueError: err = {}
@@ -51,6 +57,7 @@ def download(url, most=60e6):
     if host.scheme != 'https' or not host.hostname.endswith(('.fbcdn.net', '.mapillary.com')): raise ValueError('unexpected address for a picture: ' + str(host.hostname))
     if shutil.disk_usage(RAW).free < KEEP_FREE: sys.exit('Stopped: less than 4 GB left on the disk')
     with urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': AGENT}), timeout=60) as f: b = f.read(int(most) + 1)
+    count(len(b))
     if len(b) > most: raise ValueError('picture too large')
     return b
 
@@ -158,34 +165,48 @@ def choose(walls, images, views, each=9):
         if not gain or max(gain.values()) < .3: return got
         k = max(gain, key=gain.get); got.append(k)
         for j, s in enumerate(want): need[j] -= any(k == o for _, o in s)
-def photos(x0, z0, x1, z1, most, street='', each=9):
+def photos(x0, z0, x1, z1, most, street='', each=9, small=False):
     town = Town(); walls = [w for w in town.walls() if street in w['street'] and (not street or math.dist(w['a'], w['b']) > 4) and x0 <= (w['a'][0] + w['b'][0]) / 2 <= x1 and z0 <= (w['a'][1] + w['b'][1]) / 2 <= z1]
     with open(f'{DIR}/images.json') as f: images = json.load(f)
-    picks = choose(walls, images, seen(town, walls, images), int(each)); size, under, room = [0], [0], threading.Lock(); [os.makedirs(f'{DIR}/{d}', exist_ok=True) for d in ('img', 'sfm', 'det')]
+    picks = choose(walls, images, seen(town, walls, images), int(each)); fetch(picks, images, most, small); print(len(walls), 'walls;', len(picks), 'photos chosen', dict(sorted(Counter(year(images[k]) for k in picks).items())))
+def fetch(picks, images, most, small=False, mid=False):
+    [os.makedirs(f'{DIR}/{d}', exist_ok=True) for d in ('img', 'mid', 'small', 'sfm', 'det')]; top = 4e6 if small or mid else LARGE
     def one(k):
-        i = images[k]; at, big = f"{DIR}/img/{i['id']}.jpg", 'thumb_original_url' if i.get('is_pano') else 'thumb_2048_url'; note = f"{DIR}/det/{i['id']}.json"
-        if os.path.exists(at) and os.path.exists(note): return 'had'
-        with room:  # what is under way counts too, as if each were a large one
-            if size[0] + (under[0] + 1) * LARGE > most * 1e6: return 'over the limit'
-            under[0] += 1
+        i = images[k]; at, big = f"{DIR}/{'small' if small else 'mid' if mid else 'img'}/{i['id']}.jpg", 'thumb_1024_url' if small else 'thumb_original_url' if i.get('is_pano') and not mid else 'thumb_2048_url'; note = f"{DIR}/det/{i['id']}.json"
+        if (os.path.exists(at) or small and os.path.exists(f"{DIR}/img/{i['id']}.jpg")) and os.path.exists(note): return 'had'
+        large = 6e6 if not small and not mid and i['width'] < 8000 and os.path.exists(note) else top
+        with ROOM:  # what is under way counts too, as if each were a large one
+            if GOT[0] + GOT[1] + large > most * 1e6: return 'over the limit'
+            GOT[1] += large
         try:
+            if os.path.exists(note):
+                b = download(ask(i['id'], fields=big)[big], large - 1e5)
+                with open(at, 'wb') as f: f.write(b)
+                return 'new'
             d = ask(i['id'], fields=f'{big},sfm_cluster,detections.value,detections.geometry'); c = d['sfm_cluster']; points = f"{DIR}/sfm/{c['id']}.z"
             if not os.path.exists(points):
-                b = download(c['url']); size[0] += len(b); part = f"{points}.{i['id']}"
+                b = download(c['url']); part = f"{points}.{i['id']}"
                 with open(part, 'wb') as f: f.write(b)
                 os.replace(part, points)
-            b = download(d[big]); size[0] += len(b)
+            b = download(d[big])
             with open(at, 'wb') as f: f.write(b)
             with open(note, 'w') as f: json.dump(dict(sfm=str(c['id']), what=[[q['value'], q['geometry']] for q in d.get('detections', {}).get('data', [])]), f)
             return 'new'
         except (ValueError, KeyError, OSError) as e: return repr(e)[:90]
         finally:
-            with room: under[0] -= 1
+            with ROOM: GOT[1] -= large
     with cf.ThreadPoolExecutor(8) as ex: how = Counter(ex.map(one, picks))
-    print(len(walls), 'walls;', len(picks), 'photos chosen', dict(sorted(Counter(year(images[k]) for k in picks).items())), dict(how), f'{size[0] / 1e6:.0f} MB')
+    print(dict(how), f'{GOT[0] / 1e6:.1f} MB')
+def picked(most, *which):
+    """Full-size copies of the photos named in photos_walls.json of which there is only a small one: all, or those
+    whose numbers end as given. With 'mid', copies 2048 wide of those still without a full-size one."""
+    with open(f'{DIR}/images.json') as f: images = json.load(f)
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'photos_walls.json')) as f: ends = tuple({e for w in json.load(f)['walls'] for e in w.get('photos', []) if which in ((), ('mid',)) or e in which})
+    fetch([k for k, i in enumerate(images) if i['id'].endswith(ends) and os.path.exists(f"{DIR}/small/{i['id']}.jpg") and not os.path.exists(f"{DIR}/img/{i['id']}.jpg")], images, most, mid=which == ('mid',))
 
 if __name__ == '__main__':
-    if sys.argv[1:] != ['survey'] and not (7 <= len(sys.argv) <= 9 and sys.argv[1] == 'photos'): sys.exit(__doc__)
+    what = sys.argv[1] if len(sys.argv) > 1 else ''
+    if not (what == 'survey' or what == 'picked' and len(sys.argv) > 2 or what in ('photos', 'previews') and 7 <= len(sys.argv) <= 9): sys.exit(__doc__)
     KEY = token()
-    try: survey() if sys.argv[1] == 'survey' else photos(*map(float, sys.argv[2:7]), *sys.argv[7:])
+    try: survey() if what == 'survey' else picked(float(sys.argv[2]), *sys.argv[3:]) if what == 'picked' else photos(*map(float, sys.argv[2:7]), *sys.argv[7:], **({'small': True} if what == 'previews' else {}))
     except NoEntry as e: sys.exit(str(e))

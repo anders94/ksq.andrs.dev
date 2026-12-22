@@ -54,7 +54,7 @@ def outline(text):
                         ring.append((x / size, y / size))
     return [np.array(r) for r in out if len(r) > 2]
 @functools.lru_cache(maxsize=110)
-def picture(k): return cv2.imread(f'{DIR}/img/{k}.jpg')
+def picture(k): return cv2.imread(next(p for p in (f'{DIR}/{d}/{k}.jpg' for d in ('img', 'mid', 'small')) if os.path.exists(p)))
 @functools.lru_cache(maxsize=None)
 def cover(k, w=1024):
     """255 where something stands in the way in a photo, a little widened."""
@@ -280,7 +280,7 @@ def even(done):
         for b in bs: v = small(LIGHT(b['im']), .12).reshape(-1, 3); l = v.mean(1); b['mid'] = np.median(v[l >= np.percentile(l, 40)], 0) + .004
         whole = np.exp(np.average([np.log(b['mid']) for b in bs], axis=0, weights=[b['w'].l for b in bs]))
         for b in bs:
-            m = b['mid']; own = .5 * np.log(whole / m); grey = (m * np.exp(own)).mean(); g = own + .75 * math.log(.24 / grey) - .3 * np.log(m * np.exp(own) / grey); v = LIGHT(b['im']) * np.exp(np.clip(g, -1, 1.7)); v = np.where(v > .5, .5 + .4 * (1 - np.exp(-(v - .5) / .4)), v); b['im'] = np.clip(255 * v ** (1 / 2.2), 0, 255).astype(np.uint8)
+            m = b['mid']; own = .5 * np.log(whole / m); grey = (m * np.exp(own)).mean(); g = own + .75 * math.log(.24 / grey) - .3 * np.log(m * np.exp(own) / grey); v = LIGHT(b['im']) * np.exp(np.clip(g, -1, 1.7)) * (1 + told(b['wall']).get('warm', 0) * np.array([-.3, 0, .2])); v = np.where(v > .5, .5 + .4 * (1 - np.exp(-(v - .5) / .4)), v); b['im'] = np.clip(255 * v ** (1 / 2.2), 0, 255).astype(np.uint8)
 
 def glass(b):
     """A guess at which parts are windows: smooth places clearly darker or bluer than the wall."""
@@ -328,6 +328,7 @@ def sheet(done, path, wide=2400):
     rows, row, x, H = [], [], 0, 330
     for n, b in enumerate(done):
         g = np.full((H, 70, 3), 60, np.uint8)
+        if b['im'] is None and b.get('why') == 'kept drawn': continue
         if b['im'] is not None: k = min(300 / b['im'].shape[0], (wide - 20) / b['im'].shape[1]); g = cv2.resize(b['im'], None, fx=k, fy=k, interpolation=cv2.INTER_AREA); g = cv2.copyMakeBorder(g, 0, H - g.shape[0], 0, max(0, 200 - g.shape[1]) + 8, cv2.BORDER_CONSTANT, value=(25, 25, 25))
         cv2.putText(g, f"{b.get('name', n)} {b['seen']:.0%}" + (f" of {len(b['ids'])} fit {b['fit']:.2f} deep {np.mean(b['w'].deep[0]):.1f}" if b['im'] is not None else ''), (3, H - 8), cv2.FONT_HERSHEY_SIMPLEX, .42, (0, 255, 255), 1, cv2.LINE_AA)
         if x + g.shape[1] > wide: rows.append(row); row, x = [], 0
@@ -342,7 +343,7 @@ def part(name):
     """The walls of a part, its photos and the walls' depths."""
     town = Town(); x0, z0, x1, z1, street, least, _ = PARTS[name]; walls = [w for w in town.walls() if x0 <= (w['a'][0] + w['b'][0]) / 2 < x1 and z0 <= (w['a'][1] + w['b'][1]) / 2 <= z1 and street in w['street'] and math.dist(w['a'], w['b']) > least]
     with open(f'{DIR}/images.json') as f: images = {i['id']: i for i in json.load(f)}
-    have = {k: i for k, i in images.items() if os.path.exists(f'{DIR}/img/{k}.jpg')}; photos, deep = fitted(town, walls, have, f'{DIR}/fit_{name}.json', lambda q: Photo(have[q['id']], q['cam'], np.array(q['R']), np.array(q['c']), q['sfm']))
+    have = {k: i for k, i in images.items() if os.path.exists(f'{DIR}/img/{k}.jpg') or os.path.exists(f'{DIR}/small/{k}.jpg')}; photos, deep = fitted(town, walls, have, f'{DIR}/fit_{name}.json', lambda q: Photo(have[q['id']], q['cam'], np.array(q['R']), np.array(q['c']), q['sfm']))
     return town, walls, photos, deep
 def finish(name, path=None):
     town, walls, photos, deep = part(name); t = time.time()
@@ -361,7 +362,8 @@ def views(name, path, most=7):
         row = []
         for _, q, im, ok, v in sorted(got, key=lambda g: -g[0])[:most]:
             im = np.where(ok[..., None], im, im // 3).astype(np.uint8); k = min(320 / im.shape[1], 170 / im.shape[0]); im = cv2.resize(im, None, fx=k, fy=k); im = cv2.copyMakeBorder(im, 16, 174 - im.shape[0], 0, 328 - im.shape[1], cv2.BORDER_CONSTANT); y = time.gmtime(q.i['captured_at'] / 1000)
-            cv2.putText(im, f'{n}: {q.id[-6:]} {y.tm_year % 100}-{y.tm_mon} {v.mean():.2f}', (2, 12), 0, .42, (0, 255, 255), 1); row.append(im)
+            cv2.putText(im, f'{n}: {q.id[-6:]} {y.tm_year % 100}-{y.tm_mon} {v.mean():.2f} l{im[im.max(2) > 0].mean() if im.any() else 0:.0f}', (2, 12), 0, .42, (0, 255, 255), 1); row.append(im)
+        if not got or max(g[0] for g in got) < .12: continue
         row += [np.zeros((190, 328, 3), np.uint8)] * (most - len(row)); rows.append(np.hstack(row))
     cv2.imwrite(path, np.vstack(rows), [cv2.IMWRITE_JPEG_QUALITY, 88])
 def join():
