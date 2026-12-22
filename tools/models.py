@@ -3,10 +3,12 @@
 
 Only those on the map. Each is a list of faces: [1 wall or 0 roof, ring, holes...], rings of
 [x, y, z] in the map's metres, y up from the ground at the building, wound to face outward.
-Needs: pip install fiona pyproj numpy (fiona for the GDAL inside it: the buildings are of a kind its own reader refuses).
+Needs: pip install fiona pyproj numpy shapely (fiona for the GDAL inside it: the buildings are of a kind its own reader refuses).
 """
 import ctypes as C, glob, json, math, os, struct
 import fiona, numpy as np
+import shapely
+from shapely.geometry import LineString, Point, Polygon
 from pyproj import Transformer
 
 RAW = os.path.join(os.path.dirname(os.path.abspath(__file__)), '../data/raw')
@@ -44,8 +46,48 @@ def place(a, ground):
     return np.column_stack(((lon - LON0) * KX, (a[:, 2] - ground) * FT, -(lat - LAT0) * KZ))[:-1]
 def normal(a): return sum((np.cross(p - a[0], q - a[0]) for p, q in zip(a[1:-1], a[2:])), np.zeros(3))
 
+def settle(got, base):
+    """Brings outer walls down to the street where the survey starts them above it. Streets are level here and land is not:
+    a building on a rise would hover. What is high enough to pass under (skybridges, arcades) is left. True if all stands."""
+    roof = shapely.union_all([Polygon(r[:, [0, 2]]).buffer(0) for k, r, *_ in got if not k]).buffer(.1).buffer(-.1); shapely.prepare(roof)
+    walls = [r for k, r, *_ in got if k]; lines = [LineString(r[:, [0, 2]]) for r in walls]; tree = shapely.STRtree(lines)
+    low, high = np.array([r[:, 1].min() for r in walls]), np.array([r[:, 1].max() for r in walls])
+    whole = base >= 2 and roof.area > 300; PASS = 1e9 if whole else 2.6; down = []
+    for i, r in enumerate(walls):
+        if not .02 < low[i] < (base + 1 if whole else PASS): continue
+        n = normal(r)[[0, 2]]; l = np.hypot(*n); long = lines[i].length / 2       # the ring runs out and back
+        if l < 1e-6 or long < .05: continue
+        a, b = max(((p, q) for p in r for q in r), key=lambda e: np.hypot(*(e[0] - e[1])[[0, 2]])); many = max(3, int(long)); bare = 0
+        for t in (np.arange(many) + .5) / many:                                   # is there any stretch with air outside and nothing lower?
+            x, z = (a + (b - a) * t)[[0, 2]]
+            if all(roof.contains(Point(x + s * n[0] / l * .5, z + s * n[1] / l * .5)) for s in (-1, 1)): continue
+            if any(j != i and low[j] < low[i] - .2 and high[j] > low[i] - .5 for j in tree.query(Point(x, z), predicate='dwithin', distance=.25)): continue
+            bare += 1
+        if not bare: continue
+        down.append(i)
+    for i in down:
+        r = walls[i]; top = r.copy()
+        for k, (x, y, z) in enumerate(top):
+            if y < min(PASS, low[i] + 3) and any(abs(x - p[0]) < .03 and abs(z - p[2]) < .03 and p[1] > y + .05 for p in top): r[k, 1] = 0
+    return bool(down) and whole, len(down)
+
+def turn(got):
+    """Turns round the walls from the ground up that face into their own building: from the street one would see through them."""
+    roof = shapely.union_all([Polygon(r[:, [0, 2]]).buffer(0) for k, r, *_ in got if not k]).buffer(.1).buffer(-.1); shapely.prepare(roof); turned = 0
+    walls = [(i, f[1], normal(f[1])[[0, 2]]) for i, f in enumerate(got) if f[0] and f[1][:, 1].min() < .05]
+    walls = [(i, r, n / np.hypot(*n)) for i, r, n in walls if np.hypot(*n) > 1e-6]; lines = [LineString(r[:, [0, 2]]) for _, r, _ in walls]; tree = shapely.STRtree(lines)
+    for i, r, n in walls:
+        a, b = max(((p, q) for p in r for q in r), key=lambda e: np.hypot(*(e[0] - e[1])[[0, 2]])); a, b = a[[0, 2]], b[[0, 2]]
+        if np.hypot(*(a - b)) < .3: continue
+        at = [a + (b - a) * t for t in (.1, .3, .5, .7, .9)]
+        into = [roof.contains(Point(p + n * .5)) and not roof.contains(Point(p - n * .5)) for p in at]
+        if sum(into) < 4: continue
+        if any(walls[j][0] != i and walls[j][2] @ n < -.9 for j in tree.query(Point(at[2]), predicate='dwithin', distance=.6)): continue   # its outside is there as well
+        got[i] = type(got[i])([got[i][0], *[h[::-1] for h in got[i][1:]]]); turned += 1
+    return turned
+
 data = f('GDALOpenEx', V, S, C.c_uint, V, V, V)(f'/vsizip/{RAW}/city3d/Camb3D.gdb.zip/Camb3D_Active_20220810.gdb'.encode(), 4, None, None, None)
-layer = f('GDALDatasetGetLayerByName', V, V, S)(data, b'Camb3D_Bldg_Active_MP'); out = []
+layer = f('GDALDatasetGetLayerByName', V, V, S)(data, b'Camb3D_Bldg_Active_MP'); out, moved, inside = [], [], []
 while h := following(layer):
     val = lambda k: number(h, field(h, k)); say = lambda k: (text(h, field(h, k)) or b'').decode(errors='replace').strip()
     g = shape_of(h)
@@ -64,8 +106,13 @@ while h := following(layer):
             if base < 2:                            # it stands on the ground, which here is level
                 for _, *rings in got:
                     for r in rings: r[r[:, 1] < max(base + .3, .3), 1] = 0
+            stands, n = settle(got, base)
+            t = turn(got); inside.append((t, say(b'Name') or say(b'Model_ID')))
+            if stands: base = 0
+            if n: moved.append((n, say(b'Name') or say(b'Model_ID')))
             out.append(dict(id=say(b'Model_ID'), name=say(b'Name'), date=say(b'Model_Date')[:4], base=round(max(base, 0), 2) if base >= 2 else 0,
                             faces=[[k, *[r.round(3).tolist() for r in rings]] for k, *rings in got]))
     drop(h)
 with open(f'{RAW}/models.json', 'w') as o: json.dump(out, o, separators=(',', ':'))
-print(len(out), 'models', sum(len(m['faces']) for m in out), 'faces')
+print(len(out), 'models', sum(len(m['faces']) for m in out), 'faces;', len(moved), 'brought down to the street:', *[m for _, m in sorted(moved, reverse=True)[:12]], sep=' ')
+print(sum(t for t, _ in inside), 'walls turned round in', sum(t > 0 for t, _ in inside), 'models:', [m for m in sorted(inside, reverse=True)[:12] if m[0]])
