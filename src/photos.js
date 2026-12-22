@@ -30,7 +30,7 @@ export class Photos {
       return got / n;
     };
     for (const [k, c] of Object.entries(data.tones)) map.buildings[k].c = parseInt(c.slice(1), 16); // the floors above match
-    data.sheets.forEach(([name, w, h, row], i) => {
+    this.joins(scene); data.sheets.forEach(([name, w, h, row], i) => {
       const P = [], N = [], U = [], I = [], mid = [0, 0]; const mine = data.pieces.filter(p => p[0] === i);
       for (const [, ax, az, bx, bz, y0, y1, x, y, pw, ph] of mine) {
         const l = Math.hypot(bx - ax, bz - az), nx = -(bz - az) / l, nz = (bx - ax) / l, at = P.length / 3, o = .03; mid[0] += (ax + bx) / 2 / mine.length; mid[1] += (az + bz) / 2 / mine.length;
@@ -41,6 +41,12 @@ export class Photos {
       const far = new THREE.Vector4(0, row / data.small[1], 1, h / 8 / data.small[1]), at = { value: far.clone() }, mesh = new THREE.Mesh(g, skin(data.texture, at)); mesh.receiveShadow = true; mesh.matrixAutoUpdate = false; scene.add(mesh);
       this.sheets.push({ name, mesh, at, far, mid, sharp: null, state: 'far' });
     });
+  }
+  /** Pilasters and ledges where a photo stops part of the way along or up a wall. */
+  joins(scene) {
+    const list = this.data?.joins || []; if (!list.length) return; const m = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ roughness: .8 }), list.length), o = new THREE.Object3D(), c = new THREE.Color();
+    list.forEach(([ax, az, bx, bz, y0, y1, nx, nz, hue], i) => { const l = Math.hypot(bx - ax, bz - az), post = l < .01; o.position.set((ax + bx) / 2 + nx * .06, (y0 + y1) / 2, (az + bz) / 2 + nz * .06); o.rotation.y = Math.atan2(nx, nz); o.scale.set(post ? .36 : l + .1, post ? y1 - y0 : .32, .26); o.updateMatrix(); m.setMatrixAt(i, o.matrix); m.setColorAt(i, c.set(hue)); });
+    m.castShadow = m.receiveShadow = true; m.computeBoundingSphere(); scene.add(m);
   }
   /** Fetches the sheets near by, gives one a frame to the graphics card, and lets go of those left behind. */
   update(p, close) {
@@ -74,7 +80,7 @@ function skin(map, at) {
       // Some windows are lit after dark.
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         vec3 side = normalize(cross(vec3(0., 1., 0.), vN)); vec2 pane = floor(vec2(dot(vAt, side) / 3.1, vAt.y / 3.7)); float lit = step(vAt.y < 4.5 ? .25 : .55, h21(pane + 7.));
-        totalEmissiveRadiance += uNight * glass * lit * (shot.rgb * 2.2 + vec3(.1, .075, .042));`)
+        totalEmissiveRadiance += uNight * glass * lit * shot.rgb * vec3(1.5, 1.25, .95);`)
       .replace('#include <aomap_fragment>', `#include <aomap_fragment>
         vec3 shut = shutIn(vAt.xz + vN.xz * 5.); float open = 1. - smoothstep(.1, .8, shut.r) * .22 * exp(-vAt.y / 16.); reflectedLight.indirectDiffuse *= open; reflectedLight.indirectSpecular *= open;
         if (glass > .01 && uMirror.x > .01) { vec3 out_ = normalize(vAt - cameraPosition), r = reflect(out_, vN); float F = .05 + .8 * pow(1. - clamp(-dot(out_, vN), 0., 1.), 5.); reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, street(vAt, r) * F, glass * uMirror.x); }`);

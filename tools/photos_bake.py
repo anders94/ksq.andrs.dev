@@ -10,10 +10,11 @@ import cv2, numpy as np
 sys.dont_write_bytecode = True
 from walls import Town
 from photos_align import DIR, align
+from photos_fit import fitted
 
 WIDE, PX, HIGH = 12, 48, 28   # most metres in a piece; pixels a metre by the street and above
 FLOOR = [3, 3.5, 4, 3.9, 3.8, 3.9]  # as in src/city.js
-IN_THE_WAY = ('human--', 'animal--', 'object--', 'nature--', 'construction--flat', 'construction--barrier--fence', 'construction--barrier--guard', 'construction--barrier--concrete', 'construction--barrier--temporary', 'construction--barrier--road', 'construction--barrier--curb', 'construction--barrier--other', 'void--ego', 'void--dynamic', 'void--car', 'marking--')
+IN_THE_WAY = ('void--ground', 'human--', 'animal--', 'object--', 'nature--', 'construction--flat', 'construction--barrier--fence', 'construction--barrier--guard', 'construction--barrier--concrete', 'construction--barrier--temporary', 'construction--barrier--road', 'construction--barrier--curb', 'construction--barrier--other', 'void--ego', 'void--dynamic', 'void--car', 'marking--')
 ON_THE_WALL = ('object--sign--store', 'object--sign--information', 'object--banner', 'object--cctv', 'object--junction', 'object--mailbox')
 
 # ---------------------------------------------------------------- photos and what is in them
@@ -60,7 +61,11 @@ def cover(k, w=1024):
     for name, shape in what:
         if name.startswith(IN_THE_WAY) and not name.startswith(ON_THE_WALL):
             for r in outline(shape): cv2.fillPoly(m, [np.rint(r * (w, h)).astype(np.int32)], 255)
-    return cv2.dilate(m, np.ones((7, 7), np.uint8))
+    ground = np.zeros((h, w), np.uint8)
+    for name, shape in what:
+        if name.startswith(('construction--flat', 'void--ground')):
+            for r in outline(shape): cv2.fillPoly(ground, [np.rint(r * (w, h)).astype(np.int32)], 255)
+    ground[:h // 3] = 0; ground = np.maximum.accumulate(ground, 0); return np.maximum(cv2.dilate(m, np.ones((7, 7), np.uint8)), ground)
 
 # ---------------------------------------------------------------- whole walls
 @functools.lru_cache(maxsize=160)
@@ -73,11 +78,11 @@ def small(a, k): return cv2.resize(a.astype(np.float32), None, fx=k, fy=k, inter
 
 class Wall:
     """One wall, seen flat from every photo that shows some of it."""
-    def __init__(self, town, w, photos):
-        self.w = w; self.a, self.b, self.n = w['a'], w['b'], w['n']; self.l = math.dist(self.a, self.b); self.u = (self.b - self.a) / self.l; b = town.buildings[w['building']]
+    def __init__(self, town, w, photos, chosen=False):
+        self.chosen = chosen; self.w = w; self.a, self.b, self.n = w['a'], w['b'], w['n']; self.l = math.dist(self.a, self.b); self.u = (self.b - self.a) / self.l; b = town.buildings[w['building']]
         fh = b['h'] / max(1, round(b['h'] / FLOOR[b['s']])); self.first = fh
         while self.first < 3.7 and self.first + fh <= w['h'] + .1: self.first += fh
-        self.top = min(w['h'], 20); self.top = self.top if self.top == w['h'] or fh > 6 else math.floor(self.top / fh + .01) * fh; self.first = min(self.first, self.top); self.deep = [0., 0.]; self.sure = 0
+        self.top = min(w['h'], 20); self.top = self.top if self.top == w['h'] or fh > 6 else math.floor(self.top / fh + .01) * fh; self.first = min(self.first, self.top); n = max(1, round(self.l / 8)); self.deep = [np.zeros(n), np.zeros(n)]; self.sure = 0  # by stretches, for the ground floor and above
         # Every three metres: how good each photo is for that stretch.
         n = max(1, round(self.l / 3)); mids = (np.arange(n) + .5) / n * self.l; good = np.zeros((len(photos), n)); y = min(4, self.top / 2)
         for k, q in enumerate(photos):
@@ -86,7 +91,7 @@ class Wall:
             g = picture(q.id); big = max(g.shape); fine = (big / 2 / math.pi if q.ball else q.cam.get('focal', q.cam.get('focal_x', .85)) * big) / d; x, z, ahead = q.see(np.column_stack((self.a[0] + self.u[0] * mids, np.full(n, y), self.a[1] + self.u[1] * mids)), g.shape[1], g.shape[0])
             year = time.gmtime(q.i['captured_at'] / 1000).tm_year; ok = np.isfinite(x) & (x > 0) & (x < g.shape[1]) & (z > 0) & (z < g.shape[0]) & (out > 1.2) & (d < 40) & (slant > .28)
             for m in np.flatnonzero(ok): ok[m] = town.clear(tuple(self.a + self.u * mids[m] + self.n * .05), tuple(q.c[[0, 2]]))
-            good[k] = ok * np.minimum(1, fine * slant / PX) * slant * (.4 + .6 * (q.i.get('quality_score') or .4)) * (1 if year >= 2022 else .7 if year == 2021 else .12)
+            good[k] = ok * np.minimum(1, fine * slant / PX) * slant * (.4 + .6 * (q.i.get('quality_score') or .4)) * (1 if year >= 2022 else .7 if year == 2021 else .12 if not chosen else 1)
         want = set()
         for m in range(n):
             took = []
@@ -98,7 +103,7 @@ class Wall:
     def size(self, px): return max(2, round(self.l * px)), max(2, round(self.top * px))
     def flat(self, q, px, deep=None, warp=None):
         """This wall in photo q at px a metre: the picture, and where the wall is really seen in it."""
-        w, h = self.size(px); s, y = np.meshgrid((np.arange(w) + .5) / px, self.top - (np.arange(h) + .5) / px); low = y < self.first; deep = deep or self.deep; D = np.where(low, deep[0], deep[1])
+        w, h = self.size(px); s, y = np.meshgrid((np.arange(w) + .5) / px, self.top - (np.arange(h) + .5) / px); low = y < self.first; deep = deep or self.deep; mid = (np.arange(len(deep[0])) + .5) / len(deep[0]) * self.l; D = np.where(low, *(np.interp(s[0], mid, d)[None] for d in deep))
         if warp is not None: B = np.stack((np.ones_like(s), (s - self.l / 2) / 10, (y - self.top / 2) / 10), -1); s, y = s + B @ warp[0], y + B @ warp[1]
         P = np.stack((self.a[0] + self.u[0] * s + self.n[0] * D, y, self.a[1] + self.u[1] * s + self.n[1] * D), -1).reshape(-1, 3); g = picture(q.id); m = cover(q.id); H, W = g.shape[:2]; x, v, d = (e.reshape(h, w) for e in q.see(P, W, H))
         off = (P[:, [0, 2]] - q.c[[0, 2]]).reshape(h, w, 2); slant = -(off @ self.n) / d; fine = (W / 2 / math.pi if q.ball else q.cam.get('focal', q.cam.get('focal_x', .85)) * max(W, H)) / d
@@ -108,10 +113,10 @@ class Wall:
     def depths(self):
         """How far behind (or before) the surveyed face the ground floor and the rest really stand: where the photos agree best."""
         for part in (0, 1):
-            if part and self.top - self.first < 2: self.deep[1] = 0.; continue
-            tries = np.arange(-3.5, 1.1, .25) if part == 0 else np.arange(-1, .8, .25); got = []
+            if part and self.top - self.first < 2: continue
+            tries = np.arange(-6, 1.6, .25) if part == 0 else np.arange(-2, 2.1, .25); got = []
             for d in tries:
-                deep = [d, 0] if part == 0 else [0, d]; fs = []
+                deep = [self.deep[0] + d, self.deep[1]] if part == 0 else [self.deep[0], self.deep[1] + d]; fs = []
                 for q, g in self.views[:12]:
                     im, ok, w = self.flat(q, 10, deep); cut = min(im.shape[0] - 3, round((self.top - self.first) * 10)); keep = slice(cut, None) if part == 0 else slice(0, max(cut, 3)); e = cv2.cvtColor(im, cv2.COLOR_BGR2GRAY)[keep].astype(np.float32); fs.append((smooth(e, .7) - smooth(e, 9), ok[keep], w[keep]))
                 tot = n = 1e-6
@@ -121,11 +126,11 @@ class Wall:
                         if m.sum() < 150: continue
                         x, y = g[m], h[m]; c = math.sqrt(float(v[m].mean() * w[m].mean())) * math.sqrt(m.sum()); tot += c * float(x @ y) / (math.sqrt(float(x @ x) * float(y @ y)) + 1); n += c
                 got.append(tot / n if n > 1e-3 else -1)
-            got = np.array(got); plain = got[np.abs(tries) < .3].max(); fair = got - .02 * np.abs(tries); k = int(fair.argmax()); self.deep[part] = float(tries[k]) if got[k] > plain + .05 and 0 < k < len(tries) - 1 else 0.; self.sure = max(self.sure, float(got.max()))
+            got = np.array(got); plain = got[np.abs(tries) < .3].max(); fair = got - .02 * np.abs(tries); k = int(fair.argmax()); self.deep[part] = self.deep[part] + (float(tries[k]) if got[k] > plain + .05 and 0 < k < len(tries) - 1 else 0.); self.sure = max(self.sure, float(got.max()))
 
 def match(A, a, B, b, l, top):
     """The slide, varying evenly over the wall, that lays picture B on A (both at 10 px a metre, a and b where they count)."""
-    H, W = A.shape; r = 8; rows, dx, dy, ws = [], [], [], []; high = [(0, H)] if H < 90 else [(0, H // 2), (H // 2, H)]
+    H, W = A.shape; r = 5; rows, dx, dy, ws = [], [], [], []; high = [(0, H)] if H < 90 else [(0, H // 2), (H // 2, H)]
     for c in range(30, max(31, W - 20), 40):
         x0, x1 = max(0, c - 35), min(W, c + 35)
         for y0, y1 in high:
@@ -142,10 +147,12 @@ def match(A, a, B, b, l, top):
     if not rows: return None, 0
     R, w = np.array(rows, float), np.array(ws); fix = np.diag([.02, .6, .6]); G = (R * w[:, None]).T @ R + fix; return np.array([np.linalg.solve(G, (R * w[:, None]).T @ np.array(v)) for v in (dx, dy)]), float(np.mean(w))
 
-def bake(town, wall, photos):
-    s = Wall(town, wall, photos); out = dict(wall=wall, w=s, im=None, seen=0.)
-    if not s.views or np.mean(s.best > .12) < .35: return out | dict(why='no good photos')
-    s.depths(); k = [s.flat(q, 10) for q, _ in s.views]; year = [time.gmtime(q.i['captured_at'] / 1000).tm_year for q, _ in s.views]; care = [(.4 + .6 * (q.i.get('quality_score') or .4)) * (1 if y >= 2022 else .7 if y == 2021 else .12) for (q, _), y in zip(s.views, year)]
+def bake(town, wall, photos, deep=None):
+    mark = told(wall); mine = [k for e in mark.get('photos', []) for k in photos if k.id.endswith(e)]; s = Wall(town, wall, mine or photos, bool(mine)); s.deep = deep or s.deep; out = dict(wall=wall, w=s, im=None, seen=0.)
+    if mark.get('skip'): return out | dict(why='kept drawn')
+    if mine: s.views.sort(key=lambda v: mine.index(v[0]))
+    if not s.views or np.mean(s.best > .12) < .35 and not mine: return out | dict(why='no good photos')
+    k = [s.flat(q, 10) for q, _ in s.views]; rank = [mine.index(q) for q, _ in s.views] if mine else [0] * len(s.views); year = [time.gmtime(q.i['captured_at'] / 1000).tm_year for q, _ in s.views]; care = [(.4 + .6 * (q.i.get('quality_score') or .4)) * (1 if y >= 2022 else .7 if y == 2021 else .12) if not mine else 1.6 ** -rank[n] for n, ((q, _), y) in enumerate(zip(s.views, year))]
     edges = [(lambda e: smooth(e, .7) - smooth(e, 9))(cv2.cvtColor(im, cv2.COLOR_BGR2GRAY).astype(np.float32)) for im, _, _ in k]; w10 = [w * c for (_, _, w), c in zip(k, care)]; left = set(range(len(k))); first = max(left, key=lambda i: w10[i].sum()); warps, fits, gains = {first: None}, {first: 1.}, {first: np.ones(3)}; left.remove(first)
     base, light, best = edges[first].copy(), smooth(k[first][0], 1), w10[first].copy()
     while left:  # each next photo is laid on what is already there
@@ -153,19 +160,27 @@ def bake(town, wall, photos):
         if warp is None: continue
         im, ok, w = s.flat(s.views[i][0], 10, warp=warp); both = ok & (best > 0); w = w * care[i] * (.3 + .7 * fit)
         if both.sum() < 200: continue
-        gain = np.clip(np.median((light[both] + 4) / (smooth(im, 1)[both] + 4), 0), .3, 3.5); g = cv2.cvtColor(im, cv2.COLOR_BGR2GRAY).astype(np.float32); warps[i], fits[i], gains[i] = warp, fit, gain; new = w > best * 1.15
+        gain = np.clip(np.median((light[both] + 4) / (smooth(im, 1)[both] + 4), 0), .3, 3.5); g = cv2.cvtColor(im, cv2.COLOR_BGR2GRAY).astype(np.float32); warps[i], fits[i], gains[i] = warp, fit * math.exp(-(float(np.abs(smooth(im, 1) * gain - light)[both].mean()) / 30) ** 2), gain; new = w > best * 1.15
         base[new] = (smooth(g, .7) - smooth(g, 9))[new]; light[new] = (smooth(im, 1) * gain)[new]; best = np.maximum(best, w)
-    use = sorted(warps, key=lambda i: -(w10[i].sum() * fits[i])); ims, ws = [], []
+    # As few photos as will do: each further one must show enough that the others do not, or show it much better.
+    val = {i: np.sqrt(np.clip(w10[i], 0, 1)) * (.3 + .7 * fits[i]) for i in warps}; use, now = [], np.zeros_like(best); area = now.size
+    while len(use) < 7 and not mine:
+        i = max((i for i in val if i not in use), key=lambda i: np.maximum(val[i] - now, 0).sum(), default=None)
+        if i is None: break
+        fresh = ((now == 0) & (val[i] > .1)).sum() / area; more = np.maximum(val[i] - now, 0).sum() / area
+        if use and fresh < .05 and more < .07: break
+        use.append(i); now = np.maximum(now, val[i])
+    use = use or sorted(warps); ims, ws = [], []
     for i in use: im, ok, w = s.flat(s.views[i][0], PX, warp=warps[i]); ims.append(np.clip(im * gains[i], 0, 255).astype(np.uint8)); ws.append(w * care[i] * (.3 + .7 * fits[i]))
     # What most of them show; then, place by place, the best photo that shows about that, changing photo as seldom as may be.
     q = 8 / PX; S = np.stack([small(cv2.GaussianBlur(i, (0, 0), PX / 12), q) for i in ims]); V = np.stack([small(w, q) for w in ws]); O = V > .015; seen = O.any(0)
     with np.errstate(all='ignore'): import warnings; warnings.simplefilter('ignore'); mid = np.nanmedian(np.where(O[..., None], S, np.nan), 0)
-    off = np.nan_to_num(np.abs(S - mid).mean(-1), nan=99); like = np.stack([smooth(v * np.exp(-(o / 30) ** 2), 4) for v, o in zip(V, off)]) * O; much = like.reshape(len(like), -1).sum(1); like *= (1 + 1.2 * much / much.max())[:, None, None]; pick = like.argmax(0); W, H = s.size(PX); im, tot = np.zeros((H, W, 3), np.float32), np.zeros((H, W), np.float32)
+    off = np.nan_to_num(np.abs(S - mid).mean(-1), nan=99); like = np.stack([smooth(v * np.exp(-(o / 30) ** 2), 4) for v, o in zip(V, off)]) * O; much = like.reshape(len(like), -1).sum(1); like = np.sqrt(like) * (1 + 1.2 * much / much.max())[:, None, None]; pick = like.argmax(0); W, H = s.size(PX); im, tot = np.zeros((H, W, 3), np.float32), np.zeros((H, W), np.float32)
     for n, (g, w) in enumerate(zip(ims, ws)):
         a = smooth(cv2.resize(((pick == n) & seen).astype(np.float32), (W, H), interpolation=cv2.INTER_LINEAR), PX / 10) * (w > .01); im += g * a[..., None]; tot += a
     ok = tot > .05; im /= np.maximum(tot, 1e-6)[..., None]; return out | tidy(im, ok, s) | dict(off=[float(np.hypot(*warps[i][:, 0])) for i in use if warps[i] is not None], ids=[s.views[i][0].id for i in use], fit=float(np.mean([fits[i] for i in use])), why='')
 
-def copy(im, ok, px):
+def copy(im, ok, px, most=34):
     """Fills what is hidden with a like part of the same wall: the slide along (or up a bit) under which what is round the gap agrees best."""
     k = 8 / px; a, m = small(im * ok[..., None], k), small(ok, k); a = a / np.maximum(m, 1e-3)[..., None]; m = m > .85; H, W = m.shape; n, lab = cv2.connectedComponents((~m).astype(np.uint8)); im, ok = im.copy(), ok.copy(); told = []
     big = cv2.resize(lab.astype(np.uint8 if n < 256 else np.int16), im.shape[1::-1], interpolation=cv2.INTER_NEAREST)
@@ -184,35 +199,68 @@ def copy(im, ok, px):
                 if g.sum() < .4 * len(ry): continue
                 d = float(np.abs(a[y[g], x[g]] - a[ry[g], rx[g]]).mean()) + 14 * (1 - have) + .25 * abs(dy)
                 if best is None or d < best[0]: best = (d, dx, dy)
-        if best is None or best[0] > 34: continue
+        if best is None or best[0] > most: continue
         dx, dy = round(best[1] / k), round(best[2] / k); M = np.float32([[1, 0, -dx], [0, 1, -dy]]); src = cv2.warpAffine(im, M, im.shape[1::-1]); have = cv2.warpAffine(ok.astype(np.uint8), M, im.shape[1::-1]) > 0
         want = (big == c) | (~ok & (cv2.dilate((big == c).astype(np.uint8), np.ones((9, 9), np.uint8)) > 0)); put = want & have; near = ok & (cv2.dilate(want.astype(np.uint8), np.ones((px // 2 * 2 + 1,) * 2, np.uint8)) > 0) & have
         if near.sum() > 40: src = src * np.clip((np.median(im[near], 0) + 6) / (np.median(src[near], 0) + 6), .6, 1.7)
         soft = np.clip(smooth(put, px / 12) * 2, 0, 1) * have; soft[put & ~ok] = 1; im = im * (1 - soft[..., None]) + src * soft[..., None]; told.append((put, 0)); ok = ok | put
     return im, ok
+def feet(im, ok, s):
+    """Draws doors and windows down to the ground where the pavement, bikes or cars hid their lowest part."""
+    H, W = ok.shape; reach = int(1.5 * PX); body = int(2.6 * PX)
+    if H < reach + body: return im, ok
+    seen = ok[::-1]; up = np.where(seen[:reach + body].any(0), seen[:reach + body].argmax(0), reach + body).astype(np.float32); fine = up <= reach
+    if not fine.any(): return im, ok
+    up = np.interp(np.arange(W), np.flatnonzero(fine), up[fine]); n = max(2, W // (PX // 2)); at = (np.arange(n) + .5) * W / n; low = [np.percentile(up[max(0, int(c - 4 * PX)):int(c + 4 * PX)], 45) for c in at]  # the line of the pavement, not each bike before it
+    low = cv2.GaussianBlur(np.array(low, np.float32)[None], (0, 0), 3, borderType=cv2.BORDER_REPLICATE)[0]; up = np.interp(np.arange(W), at, low).astype(np.float32)
+    y = np.arange(H)[:, None].repeat(W, 1).astype(np.float32); x = np.arange(W, dtype=np.float32)[None].repeat(H, 0); top = H - reach - body; k = (H - up - top) / (H - top); y = np.where(y > top, top + (y - top) * k[None], y).astype(np.float32)
+    return cv2.remap(im.astype(np.float32), x, y, cv2.INTER_LINEAR), cv2.remap(ok.astype(np.uint8), x, y, cv2.INTER_NEAREST) > 0
 def tidy(im, ok, s):
+    im, ok = feet(im, ok, s)
     seen = float(ok.mean()); low = round(s.top * PX - s.first * PX); street = float(ok[low:].mean()) if low < ok.shape[0] - 2 else seen
-    if seen < .5 or street < .3: return dict(im=None, seen=seen)
+    if (seen < .5 or street < .3) and not s.chosen: return dict(im=None, seen=seen)
     hole = (~ok).astype(np.uint8); deep = cv2.distanceTransform(np.pad(hole, 1, mode='edge'), cv2.DIST_L2, 3)[1:-1, 1:-1]; thin = ((hole > 0) & (cv2.dilate((deep > PX * .15).astype(np.uint8), np.ones((3, 3), np.uint8), iterations=PX // 6) == 0)).astype(np.uint8)
     if thin.any(): im = cv2.inpaint(np.clip(im, 0, 255).astype(np.uint8), thin, 3, cv2.INPAINT_TELEA).astype(np.float32); ok = ok | (thin > 0)
-    im, ok = copy(im.astype(np.float32), ok, PX); full = float(ok.mean())
-    if full < .8: return dict(im=None, seen=seen)
+    im, ok = copy(im.astype(np.float32), ok, PX, 60 if s.chosen else 34); full = float(ok.mean())
+    if full < .8 and not s.chosen: return dict(im=None, seen=seen)
     return dict(im=np.clip(spread(im, ok), 0, 255).astype(np.uint8), seen=seen, full=full)
 
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'photos_walls.json')) as f: TOLD = json.load(f)['walls']
+def told(wall):
+    """What was settled by eye about a wall."""
+    m = (wall['a'] + wall['b']) / 2; return next((t for t in TOLD if math.hypot(m[0] - t['at'][0], m[1] - t['at'][1]) < 1 and math.dist(wall['a'], wall['b']) > 2), {})
+def trim(done):
+    """Cuts off what belongs to a neighbour."""
+    for b in done:
+        s = b['w']; s.a0, s.b0 = s.a, s.b; t = told(b['wall'])
+        if b['im'] is None or not any(k in t for k in ('cut', 'top', 'foot')): continue
+        H, W = b['im'].shape[:2]; x0, x1 = t.get('cut', (0, 1)); top = t.get('top', 1) * s.top; b['im'] = b['im'][round((s.top - top) * PX):H - round(t.get('foot', 0) * H), round(x0 * W):round(x1 * W)]; s.top = top; s.first = min(s.first, top)
+        if not t.get('stretch', 1): s.a, s.b = s.a + s.u * s.l * x0, s.a + s.u * s.l * x1
+        s.l = math.dist(s.a, s.b); b['im'] = cv2.resize(b['im'], (round(s.l * PX), round(top * PX)), interpolation=cv2.INTER_AREA)
 def cut(done):
     """The finished walls in pieces small enough for the sheets, coarser above the ground floor."""
-    out = []; skip = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'photos_skip.json')))['skip']
+    out = []
     for b in done:
         if b['im'] is None: continue
         s = b['w']; n = max(1, math.ceil(s.l / WIDE)); H, W = b['im'].shape[:2]; mid = round((s.top - s.first) * PX)
+        kept = []
         for k in range(n):
-            x0, x1 = W * k // n, W * (k + 1) // n; mx, mz = s.a + s.u * s.l * (k + .5) / n
-            if any(math.hypot(mx - x, mz - z) < 1.5 for x, z in skip): continue
-            for y0, y1, ya, yb, px in ((0, s.first, mid, H, PX), (s.first, s.top, 0, mid, HIGH)):
+            x0, x1 = W * k // n, W * (k + 1) // n
+            kept.append(k)
+            for y0, y1, ya, yb, px in ((0, s.first, mid, H, PX), (s.first, s.top, 0, mid, HIGH))[0 if told(b['wall']).get('ground', 1) else 1:]:
                 if yb - ya < 8: continue
                 im = b['im'][ya:yb, x0:x1]; im = im if px == PX else cv2.resize(im, None, fx=px / PX, fy=px / PX, interpolation=cv2.INTER_AREA)
                 out.append(dict(a=s.a + s.u * s.l * k / n, b=s.a + s.u * s.l * (k + 1) / n, y0=y0, y1=y1, px=px, im=im, open=np.zeros(im.shape[:2], bool), ids=b['ids'], building=b['wall']['building'], street=b['wall']['street']))
+        # Where a photo stops part of the way along or up a wall, a pilaster or a ledge covers the join.
+        hue = lambda g: '#%02x%02x%02x' % tuple(int(v * .8) for v in np.median(g.reshape(-1, 3), 0)[::-1]); at = lambda t: [round(float(v), 2) for v in s.a + s.u * s.l * t]
+        for k in kept:
+            x0, x1 = W * k // n, W * (k + 1) // n
+            for t, side, far in ((k / n, k - 1, s.a0), ((k + 1) / n, k + 1, s.b0)):
+                if side in kept or math.dist(at(t), far) < .5: continue
+                JOINS.append([*at(t), *at(t), 0 if told(b['wall']).get('ground', 1) else round(float(s.first), 2), round(float(s.top), 2), *[round(float(v), 3) for v in s.n], hue(b['im'][:, max(0, x0 if side < k else x1 - PX):x0 + PX if side < k else x1])])
+            if s.top < b['wall']['h'] - .6: JOINS.append([*at(k / n), *at((k + 1) / n), round(float(s.top), 2), round(float(s.top), 2), *[round(float(v), 3) for v in s.n], hue(b['im'][:PX, x0:x1])])
     return out
+JOINS = []
 
 def spread(im, ok):
     """Fills what is open from what is round it, coarser the farther in."""
@@ -266,7 +314,7 @@ def save(town, done, images):
     # The drawn floors above take the photos' shade, unless those show only the foot of a tower.
     for k in {b['building'] for b in on if max(c['y1'] for c in on if c['building'] == b['building']) > .4 * town.buildings[b['building']]['h']}: p = np.vstack([b['im'][~b['open']].reshape(-1, 3)[::97] for b in on if b['building'] == k]); l = p.mean(1); p = p[(l >= np.percentile(l, 45)) & (l <= np.percentile(l, 90))]; tone[k] = '#%02x%02x%02x' % tuple(int(v) for v in np.median(p, 0)[::-1])
     who = [[k, images[k]['creator']['username'], time.gmtime(images[k]['captured_at'] / 1000).tm_year] for k in ids]
-    with open(f'{PUBLIC}/data/photos.json', 'w') as f: json.dump(dict(licence='CC BY-SA 4.0, Mapillary contributors; changed: flattened, joined, recoloured', sheets=[n + [y] for n, y in zip(names, rows)], small=[SIDE // 8, len(wide)], pieces=out, tones=tone, sources=who), f, separators=(',', ':'))
+    with open(f'{PUBLIC}/data/photos.json', 'w') as f: json.dump(dict(licence='CC BY-SA 4.0, Mapillary contributors; changed: flattened, joined, recoloured', sheets=[n + [y] for n, y in zip(names, rows)], small=[SIDE // 8, len(wide)], pieces=out, joins=JOINS, tones=tone, sources=who), f, separators=(',', ':'))
     for f in os.listdir(f'{PUBLIC}/photos'):  # sheets of an earlier run
         if re.fullmatch(r'-?\d+_-?\d+_\d+\.webp', f) and f[:-5] not in {n[0] for n in names}: os.remove(f'{PUBLIC}/photos/{f}')
     print(len(names), 'sheets', round(total / 1e6, 1), 'MB,', len(out), 'pieces, small', os.path.getsize(f'{PUBLIC}/photos/small.webp') // 1024, 'KB, from', len(ids), 'photos by', sorted({w[1] for w in who}))
@@ -278,20 +326,20 @@ def sheet(done, path, wide=2400):
     for n, b in enumerate(done):
         g = np.full((H, 70, 3), 60, np.uint8)
         if b['im'] is not None: k = min(300 / b['im'].shape[0], (wide - 20) / b['im'].shape[1]); g = cv2.resize(b['im'], None, fx=k, fy=k, interpolation=cv2.INTER_AREA); g = cv2.copyMakeBorder(g, 0, H - g.shape[0], 0, max(0, 200 - g.shape[1]) + 8, cv2.BORDER_CONSTANT, value=(25, 25, 25))
-        cv2.putText(g, f"{n} {b['seen']:.0%}" + (f" of {len(b['ids'])} fit {b['fit']:.2f} deep {b['w'].deep[0]:.1f} {b['w'].deep[1]:.1f}" if b['im'] is not None else ''), (3, H - 8), cv2.FONT_HERSHEY_SIMPLEX, .42, (0, 255, 255), 1, cv2.LINE_AA)
+        cv2.putText(g, f"{n} {b['seen']:.0%}" + (f" of {len(b['ids'])} fit {b['fit']:.2f} deep {np.mean(b['w'].deep[0]):.1f} {np.mean(b['w'].deep[1]):.1f}" if b['im'] is not None else ''), (3, H - 8), cv2.FONT_HERSHEY_SIMPLEX, .42, (0, 255, 255), 1, cv2.LINE_AA)
         if x + g.shape[1] > wide: rows.append(row); row, x = [], 0
         row.append(g); x += g.shape[1]
     rows.append(row); cv2.imwrite(path, np.vstack([cv2.copyMakeBorder(np.hstack(r), 0, 0, 0, wide - sum(g.shape[1] for g in r), cv2.BORDER_CONSTANT) for r in rows if r]), [cv2.IMWRITE_JPEG_QUALITY, 88])
 
-def ready(town, photos): global SHARED; SHARED = town, photos; cv2.setNumThreads(1)
-def one(w): return bake(SHARED[0], w, SHARED[1])
+def ready(town, photos, deep): global SHARED; SHARED = town, photos, deep; cv2.setNumThreads(1)
+def one(a): return bake(SHARED[0], a[1], SHARED[1], SHARED[2].get(a[0]))
 
 if __name__ == '__main__':
     x0, z0, x1, z1 = map(float, sys.argv[1:5]); town = Town(); photos = align(town)
-    walls = [w for w in town.walls() if x0 <= (w['a'][0] + w['b'][0]) / 2 <= x1 and z0 <= (w['a'][1] + w['b'][1]) / 2 <= z1 and math.dist(w['a'], w['b']) > 2]; cv2.setNumThreads(1); t = time.time()
-    with cf.ProcessPoolExecutor(6, initializer=ready, initargs=(town, photos)) as ex: done = list(ex.map(one, walls))
+    walls = [w for w in town.walls() if x0 <= (w['a'][0] + w['b'][0]) / 2 <= x1 and z0 <= (w['a'][1] + w['b'][1]) / 2 <= z1 and math.dist(w['a'], w['b']) > 2]; cv2.setNumThreads(1); t = time.time(); deep = fitted(town, walls, photos, f'{DIR}/fit.json'); print(round(time.time() - t), 's to fit'); t = time.time()
+    with cf.ProcessPoolExecutor(6, initializer=ready, initargs=(town, photos, deep)) as ex: done = list(ex.map(one, enumerate(walls)))
     for n, b in enumerate(done): w = b['wall']; print(f"{n:3} {w['street']:14} {b['w'].l:5.1f} m, {len(b['w'].views):2} photos, seen {b['seen']:4.0%} {b.get('why') or ('' if b['im'] is not None else 'too little seen')}")
     l = sum(b['w'].l for b in done); print(round(time.time() - t), 's;', f"{sum(b['w'].l for b in done if b['im'] is not None) / l:.0%} of {l:.0f} m of wall gets photos")
     off = [o for b in done for o in b.get('off', [])]; print(f'photos of one wall differ by {np.median(off) * 100:.0f} cm (middle), {np.percentile(off, 90) * 100:.0f} cm (nine in ten) before they are fitted together, {len(off)} photos')
-    even(done); save(town, cut(done), {q.id: q.i for q in photos})
+    even(done); trim(done); save(town, cut(done), {q.id: q.i for q in photos})
     if len(sys.argv) > 5: sheet(done, sys.argv[5])
