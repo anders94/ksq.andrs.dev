@@ -321,22 +321,25 @@ for p in parts:
     if c.top <= c.low: continue
     kept.append(c); used += 1
 say('buildings', len(kept), 'only on OSM', new, 'parts', used)
-# Near the T, the city's surveyed models (tools/models.py) stand instead, where the map still has a building.
+# In Cambridge the city's surveyed models (tools/models.py) stand instead, where the map still has a building.
 models = load('models.json') if os.path.exists(os.path.join(RAW, 'models.json')) else []
 MADE_OF = {'Marriott Hotel': 1, '3 Cambridge Center': 1, '4 Cambridge Center': 1, '10 Cambridge Center': 1, 'Whitehead': 1, 'One Broadway': 4, 'David H. Koch': 3}  # known by sight, where OSM does not say
-fresh = 0
+fresh, skipped = 0, Counter(); pool = list(kept); kt = STRtree([b.g for b in pool]); lost = set()
+MAIN = re.compile(r'([1-8]|10|11|14)( |$)|MIT Building')  # MIT's main group, which the porticos are fitted to
 for mo in models:
     roofs = [Polygon([(p[0], p[2]) for p in f[1]], [[(p[0], p[2]) for p in r] for r in f[2:]]).buffer(0) for f in mo['faces'] if not f[0]]
     foot = unary_union(roofs).buffer(.1, join_style='mitre').buffer(-.1, join_style='mitre')
     top = max((p[1] for f in mo['faces'] for p in f[1]), default=0)
-    if foot.area < 12 or top - mo['base'] < 2.5 or 'E14' in mo['name']: continue
-    hits = [(b.g.intersection(foot).area, b) for b in kept if b.g.intersects(foot)]
-    if sum(a for a, _ in hits) < .3 * foot.area: continue  # gone since the survey, or built over
+    if foot.area < 12 or top - mo['base'] < 2.5 or 'E14' in mo['name']: skipped['small'] += 1; continue
+    if own.intersection(foot).area > .2 * foot.area: skipped['by hand'] += 1; continue
+    hits = [(pool[k].g.intersection(foot).area, pool[k]) for k in kt.query(foot, predicate='intersects') if k not in lost]
+    if sum(a for a, _ in hits) < .3 * foot.area: skipped['gone'] += 1; continue  # gone since the survey, or built over
     # An older survey does not know what has been built since.
     host = max(hits, key=lambda o: o[0])[1]
-    if host.top > top * 1.35 and mo['date'] < '2020' and host.t: say('model older than the map', mo['id'], mo['name'], round(top), round(host.top)); continue
+    if any(b.t.get('roof:shape') == 'dome' or MAIN.match(b.t.get('name', '')) and -660 < b.g.centroid.x < -300 and 180 < b.g.centroid.y < 480 for a, b in hits if a > 20): skipped['main group'] += 1; continue
+    if host.top > top * 1.35 and mo['date'] < '2020' and host.t: skipped['older'] += 1; continue
     for a, b in hits:
-        if a > .5 * b.g.area: kept.remove(b)
+        if a > .5 * b.g.area: kept.remove(b); lost.add(pool.index(b))
         elif a > 2: b.g = max(polys(b.g.difference(foot.buffer(.1))), key=lambda q: q.area)
     c = B(); c.g, c.t, c.faces = foot.simplify(.1), dict(host.t), mo['faces']; c.low, c.top = mo['base'], top; fresh += 1
     # The roof most of the walls reach is the one the floors are counted to.
@@ -345,7 +348,7 @@ for mo in models:
         if k: reach[round(max(p[1] for p in r))] += math.dist((r[0][0], r[0][2]), (r[len(r) // 2][0], r[len(r) // 2][2])) * (max(p[1] for p in r) - min(p[1] for p in r))
     c.eave = max(reach, key=reach.get) if reach else top
     c.made = next((v for k, v in MADE_OF.items() if k in mo['name']), None); kept.append(c)
-say('surveyed models', fresh, 'of', len(models))
+say('surveyed models', fresh, 'of', len(models), dict(skipped))
 
 HOUSE = {'house', 'detached', 'semidetached_house', 'terrace', 'residential', 'garage', 'shed', 'garages'}
 def colour(v):
@@ -382,7 +385,8 @@ def called(n):
     return name_at[n]
 houses = []
 for b in kept:
-    for q in polys(b.g):
+    pieces = polys(b.g)
+    for q in pieces:
         if q.area < 6 or not q.intersects(BOX): continue
         c = q.centroid; seed = int(abs(c.x * 7.3 + c.y * 13.7) * 10) % 9973
         st, lo = style(b, seed), getattr(b, 'low', 0)
@@ -405,8 +409,38 @@ for b in kept:
         if re.match(r'([1-8]|10|11|14)( |$)|MIT Building', n) and -660 < c.x < -300 and 180 < c.y < 480: row['s'], row['c'], row['h'] = 2, 0xc4bdae, min(row['h'], 24 if '10' not in n else 31)
         if n: row['n'] = called(n)
         if hasattr(b, 'faces'):
-            if q.area < .5 * b.g.area: continue
-            row['f'] = [[k, *[np.diff(np.rint(np.array(r) * UNIT).astype(int), axis=0, prepend=0).ravel().tolist() for r in rs]] for k, *rs in b.faces]
+            if q is not max(pieces, key=lambda o: o.area): row['x'] = 1; houses.append(row); continue  # another piece of it: an outline to bump into
+            # Most of it is upright rectangles (q, height in tenths: each from the foot where the last one ended, to its other foot, then
+            # bottom and top from the last one's) and level roofs (p: height, rings). The rest is in f.
+            f, level_, plain, UP_ = [], [], [], 10
+            for k, *rs in b.faces:
+                g = [np.rint(np.array(r) * UNIT).astype(int) for r in rs]; u = g[0]
+                if k and len(rs) == 1 and len(u) == 4 and len({tuple(p) for p in u[:, [0, 2]]}) == 2 and np.ptp(np.sort(u[:, 1])[:2]) < 3 and np.ptp(np.sort(u[:, 1])[2:]) < 3:
+                    lo = np.sort(u[:, 1])[1]; m = next((m for m in range(4) if u[m][1] <= lo and u[m - 3][1] <= lo), None)
+                    if m is not None and tuple(u[m][[0, 2]]) != tuple(u[m - 3][[0, 2]]): plain.append((tuple(map(int, u[m][[0, 2]])), tuple(map(int, u[m - 3][[0, 2]])), round(u[:, 1].min() / UNIT * UP_), round(u[:, 1].max() / UNIT * UP_))); continue
+                if not k and all(np.ptp(q[:, 1]) < 3 for q in g): level_.append([round(float(np.median(u[:, 1])) / UNIT * UP_), *[enc(q[:, [0, 2]] / UNIT) for q in g]]); continue
+                f.append((k, g))
+            if f:  # each corner once (v), and faces by how far back in that list their corners are: 0 is a new one
+                seen_, corners, row['f'] = {}, [], []
+                for k, g in f:
+                    one = [k]
+                    for q in g:
+                        ids = []
+                        for c3 in map(tuple, q.tolist()):
+                            if c3 not in seen_: seen_[c3] = len(corners); corners.append(c3); ids.append(0)
+                            else: ids.append(len(corners) - seen_[c3])
+                        one.append(ids)
+                    row['f'].append(one)
+                row['v'] = np.diff(np.array(corners), axis=0, prepend=0).ravel().tolist()
+            if level_: row['p'] = level_
+            q, at, y, starts = [], (0, 0), (0, 0), defaultdict(list)
+            for w in sorted(plain, key=lambda w: (w[2], w[3])): starts[w[0]].append(w)
+            left = len(plain)
+            while left:
+                w = starts[at].pop(0) if starts.get(at) else next(v for v in starts.values() if v).pop(0); left -= 1
+                q += [w[0][0] - at[0], w[0][1] - at[1], w[1][0] - w[0][0], w[1][1] - w[0][1], w[2] - y[0], w[3] - y[1]]; at, y = w[1], w[2:]
+            if q: row['q'] = q
+            row.pop('g', None); row.pop('u', None)
             if b.made is not None and not b.t.get('building:material'): row['s'] = b.made
         houses.append(row)
 solid = unary_union([b.g for b in kept if getattr(b, 'low', 0) < 2.5]); shapely.prepare(solid)

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Cambridge's surveyed 3D buildings (data/raw/city3d/Camb3D.gdb.zip) as data/raw/models.json.
 
-Only those within REACH metres of the T stop. Each is a list of faces: [1 wall or 0 roof, ring, holes...], rings of
+Only those on the map. Each is a list of faces: [1 wall or 0 roof, ring, holes...], rings of
 [x, y, z] in the map's metres, y up from the ground at the building, wound to face outward.
 Needs: pip install fiona pyproj numpy (fiona for the GDAL inside it: the buildings are of a kind its own reader refuses).
 """
@@ -10,8 +10,9 @@ import fiona, numpy as np
 from pyproj import Transformer
 
 RAW = os.path.join(os.path.dirname(os.path.abspath(__file__)), '../data/raw')
-REACH, FT = 260, 0.3048
+FT = 0.3048
 LAT0, LON0 = 42.36245, -71.08620
+S_, W_, N_, E_ = 42.3535, -71.1000, 42.3720, -71.0690  # as in build_map.py
 KX, KZ = 111320 * math.cos(math.radians(LAT0)), 111132
 here = os.path.dirname(fiona.__file__)
 lib = C.CDLL((glob.glob(here + '/.dylibs/libgdal*') + glob.glob(here + '/../fiona.libs/libgdal*'))[0])
@@ -47,8 +48,8 @@ data = f('GDALOpenEx', V, S, C.c_uint, V, V, V)(f'/vsizip/{RAW}/city3d/Camb3D.gd
 layer = f('GDALDatasetGetLayerByName', V, V, S)(data, b'Camb3D_Bldg_Active_MP'); out = []
 while h := following(layer):
     val = lambda k: number(h, field(h, k)); say = lambda k: (text(h, field(h, k)) or b'').decode(errors='replace').strip()
-    x, z, g = (val(b'Center_Long') - LON0) * KX, -(val(b'Center_Lat') - LAT0) * KZ, shape_of(h)
-    if g and math.hypot(x, z) < REACH:
+    g = shape_of(h)
+    if g and W_ < val(b'Center_Long') < E_ and S_ < val(b'Center_Lat') < N_:
         b = C.create_string_buffer(size(g)); wkb(g, 1, b); got = []
         for rings in faces(b.raw):
             rings = [place(r, val(b'Ground_Elev_Ft')) for r in rings if len(r) > 3]

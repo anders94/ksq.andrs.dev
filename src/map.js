@@ -20,7 +20,7 @@ export async function loadMap() {
     for (const k in t.kinds) t.kinds[k] = t.kinds[k].map(p => p.map(line));
     return { ...t, id: i + 1, ...measure(line(t.line)), whole: t.whole.map(p => p.map(line)), lid: t.lid.map(p => p.map(line)), kerbs: t.kerbs.map(line), fence: t.fence.map(line) };
   });
-  for (const b of m.buildings) { b.r = b.r.map(line); if (b.g) b.g = line(b.g); b.l ??= 0; if (b.f) b.f = b.f.map(([wall, ...rs]) => [wall, ...rs.map(solid)]); }
+  for (const b of m.buildings) { b.r = b.r.map(line); if (b.g) b.g = line(b.g); b.l ??= 0; if (b.f || b.q || b.p) b.f = faces(b); }
   m.skyline = m.skyline.map(([r, h, l]) => ({ ring: line(r), h, l }));
   m.edges = m.edges.map(([a, b, name, one, lanes, R, L, kind, l, up]) => ({ a, b, up, name: m.names[name] ?? '', one: !!one, lanes, R, L, kind, ...measure(line(l)) }));
   m.at = m.nodes.map(() => []);
@@ -73,6 +73,19 @@ export async function loadMap() {
   return m;
 }
 
+/** A surveyed building's faces, [is it a wall, ring, holes...]: some from a list of corners, level roofs, and upright rectangles
+    that each begin where the last one ended. */
+function faces(b) {
+  const all = solid(b.v ?? []), q = b.q ?? []; let n = 0;
+  const line = a => { const l = []; let x = 0, z = 0; for (let i = 0; i < a.length; i += 2) l.push([(x += a[i]) / 20, (z += a[i + 1]) / 20]); return l; };
+  const out = (b.f ?? []).map(([wall, ...rs]) => [wall, ...rs.map(r => r.map(k => all[k ? n - k : n++]))]);
+  for (const [y, ...rs] of b.p ?? []) out.push([0, ...rs.map(r => line(r).map(([x, z]) => [x, y / 10, z]))]);
+  for (let i = 0, x = 0, z = 0, lo = 0, hi = 0; i < q.length; i += 6) {
+    const X = x + q[i], Z = z + q[i + 1]; x = X + q[i + 2]; z = Z + q[i + 3]; lo += q[i + 4]; hi += q[i + 5];
+    out.push([1, [[X / 20, lo / 10, Z / 20], [x / 20, lo / 10, z / 20], [x / 20, hi / 10, z / 20], [X / 20, hi / 10, Z / 20]]]);
+  }
+  delete b.p; delete b.q; delete b.v; return out;
+}
 /** A ring in space, from whole numbers. */
 function solid(a) { const out = []; let x = 0, y = 0, z = 0; for (let i = 0; i < a.length; i += 3) out.push([(x += a[i]) / 20, (y += a[i + 1]) / 20, (z += a[i + 2]) / 20]); return out; }
 /** How high a smooth run of heights is, s metres along. */
