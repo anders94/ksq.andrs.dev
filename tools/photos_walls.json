@@ -1,5 +1,14 @@
 {
-  "why": "What was settled by eye. at: the middle of a wall in map metres (x, z). skip: keep it drawn. photos: the ends of the ids to use, best first. cut: from where to where along it the photos are of this building (0 to 1), stretched over the whole wall unless stretch is 0. top: how far up they are (0 to 1). foot: how much pavement to cut off below (0 to 1). ground: 0 keeps the ground floor drawn",
+  "why": "What was settled by eye. at: the middle of a wall in map metres (x, z). skip: keep it drawn. photos: the ends of the ids to use, best first. cut: from where to where along it the photos are of this building (0 to 1), stretched over the whole wall unless stretch is 0. top: how far up they are (0 to 1). foot: how much pavement to cut off below (0 to 1). parts: x0, z0, x1, z1, the street (any if empty) the shortest wall taken, and whether walls not listed here may get photos chosen by the program. dull: how far along from the left nothing is lit at night (0 to 1). ground: 0 keeps the ground floor drawn",
+  "parts": {
+    "kendall": [-140, -60, 110, 60, "", 2, 1],
+    "west4": [-1130, -150, -790, 60, "Main Street", 4, 0],
+    "west3": [-790, -150, -560, 60, "Main Street", 4, 0],
+    "west2": [-560, -150, -300, 60, "Main Street", 4, 0],
+    "west1": [-300, -150, -140, 60, "Main Street", 4, 0],
+    "east1": [110, -60, 340, 90, "Main Street", 4, 0],
+    "east2": [340, -60, 560, 90, "Main Street", 4, 0]
+  },
   "walls": [
     {"at": [7.2, 18.2], "skip": 1},
     {"at": [5.1, 21.1], "skip": 1},
@@ -19,6 +28,21 @@
     {"at": [-60.8, -18.3], "photos": ["429369", "551777"]},
     {"at": [-32.5, -15.5], "photos": ["270018", "270717", "136657"], "top": 0.42, "foot": 0.045},
     {"at": [-57.5, 13.0], "photos": ["891657", "842881", "270018"], "top": 0.8},
-    {"at": [-25.3, 18.6], "photos": ["241312", "913979"], "cut": [0.075, 1], "top": 0.86}
+    {"at": [-25.3, 18.6], "photos": ["241312", "913979"], "cut": [0.075, 1], "top": 0.86},
+    {"at": [-1095.5, -118.3], "photos": ["764430", "745399"]},
+    {"at": [-672.8, -51.8], "photos": ["887780", "286144", "210680"], "cut": [0, 0.4], "stretch": 0},
+    {"at": [-634.6, -47.9], "photos": ["715447", "799511"], "cut": [0.1, 1]},
+    {"at": [-378.8, -55.0], "photos": ["832606", "418946", "117193"]},
+    {"at": [-368.3, -57.8], "photos": ["418946", "907369"], "cut": [0.2, 1]},
+    {"at": [-372.8, -15.6], "photos": ["907369"]},
+    {"at": [-222.3, -37.0], "photos": ["409791", "416477", "943808"], "cut": [0.03, 1]},
+    {"at": [-190.9, -33.9], "photos": ["415157", "869490"]},
+    {"at": [315.4, 25.3], "photos": ["232657", "082564", "698199"], "cut": [0.05, 0.96], "top": 0.95},
+    {"at": [308.5, 62.0], "photos": ["858827", "698199"]},
+    {"at": [112.5, 29.1], "photos": ["024925", "958446", "771285"], "dull": 0.5},
+    {"at": [245.4, 14.2], "photos": ["470699", "360701"]},
+    {"at": [276.9, 21.4], "photos": ["000655", "526129", "871333"], "cut": [0.08, 1]},
+    {"at": [376.8, 31.7], "photos": ["156686", "061339"], "top": 0.68},
+    {"at": [358.7, 29.9], "photos": ["195906", "656682"], "cut": [0.03, 1], "top": 0.93}
   ]
 }

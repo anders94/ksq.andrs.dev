@@ -80,7 +80,7 @@ function skin(map, at) {
       // Some windows are lit after dark.
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         vec3 side = normalize(cross(vec3(0., 1., 0.), vN)); vec2 pane = floor(vec2(dot(vAt, side) / 3.1, vAt.y / 3.7)); float lit = step(vAt.y < 4.5 ? .25 : .55, h21(pane + 7.));
-        totalEmissiveRadiance += uNight * glass * lit * shot.rgb * vec3(1.5, 1.25, .95);`)
+        totalEmissiveRadiance += uNight * glass * lit * min(shot.rgb, .22) * vec3(1.7, 1.4, 1.05);`)
       .replace('#include <aomap_fragment>', `#include <aomap_fragment>
         vec3 shut = shutIn(vAt.xz + vN.xz * 5.); float open = 1. - smoothstep(.1, .8, shut.r) * .22 * exp(-vAt.y / 16.); reflectedLight.indirectDiffuse *= open; reflectedLight.indirectSpecular *= open;
         if (glass > .01 && uMirror.x > .01) { vec3 out_ = normalize(vAt - cameraPosition), r = reflect(out_, vN); float F = .05 + .8 * pow(1. - clamp(-dot(out_, vN), 0., 1.), 5.); reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, street(vAt, r) * F, glass * uMirror.x); }`);

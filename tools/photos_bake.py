@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """Flattens the fetched street photos onto the walls of the map, without the cars and people before them.
 
-    photos_bake.py x0 z0 x1 z1 [sheet.jpg]     the walls in that part of the map; the sheet shows every piece
+    photos_bake.py part NAME [sheet.jpg]    one part of the map, as listed in photos_walls.json; the sheet shows every wall
+    photos_bake.py views NAME views.jpg     the best photos of each wall in it, to choose from
+    photos_bake.py join                     puts all the finished parts in the game
 
 Writes public/photos/*.webp and public/data/photos.json. In the pictures' alpha 0 is open, 255 wall and 170 glass.
 """
-import re, base64, concurrent.futures as cf, functools, json, math, os, sys, time
+import base64, concurrent.futures as cf, functools, json, math, os, pickle, re, sys, time
 import cv2, numpy as np
 sys.dont_write_bytecode = True
 from walls import Town
-from photos_align import DIR, align
+from photos_align import DIR, Photo
 from photos_fit import fitted
 
 WIDE, PX, HIGH = 12, 48, 28   # most metres in a piece; pixels a metre by the street and above
@@ -149,7 +151,7 @@ def match(A, a, B, b, l, top):
 
 def bake(town, wall, photos, deep=None):
     mark = told(wall); mine = [k for e in mark.get('photos', []) for k in photos if k.id.endswith(e)]; s = Wall(town, wall, mine or photos, bool(mine)); s.deep = deep or s.deep; out = dict(wall=wall, w=s, im=None, seen=0.)
-    if mark.get('skip'): return out | dict(why='kept drawn')
+    if mark.get('skip') or not (mark or AUTO): return out | dict(why='kept drawn')
     if mine: s.views.sort(key=lambda v: mine.index(v[0]))
     if not s.views or np.mean(s.best > .12) < .35 and not mine: return out | dict(why='no good photos')
     k = [s.flat(q, 10) for q, _ in s.views]; rank = [mine.index(q) for q, _ in s.views] if mine else [0] * len(s.views); year = [time.gmtime(q.i['captured_at'] / 1000).tm_year for q, _ in s.views]; care = [(.4 + .6 * (q.i.get('quality_score') or .4)) * (1 if y >= 2022 else .7 if y == 2021 else .12) if not mine else 1.6 ** -rank[n] for n, ((q, _), y) in enumerate(zip(s.views, year))]
@@ -225,7 +227,8 @@ def tidy(im, ok, s):
     if full < .8 and not s.chosen: return dict(im=None, seen=seen)
     return dict(im=np.clip(spread(im, ok), 0, 255).astype(np.uint8), seen=seen, full=full)
 
-with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'photos_walls.json')) as f: TOLD = json.load(f)['walls']
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'photos_walls.json')) as f: TOLD = json.load(f)
+PARTS, TOLD = TOLD['parts'], TOLD['walls']
 def told(wall):
     """What was settled by eye about a wall."""
     m = (wall['a'] + wall['b']) / 2; return next((t for t in TOLD if math.hypot(m[0] - t['at'][0], m[1] - t['at'][1]) < 1 and math.dist(wall['a'], wall['b']) > 2), {})
@@ -250,7 +253,7 @@ def cut(done):
             for y0, y1, ya, yb, px in ((0, s.first, mid, H, PX), (s.first, s.top, 0, mid, HIGH))[0 if told(b['wall']).get('ground', 1) else 1:]:
                 if yb - ya < 8: continue
                 im = b['im'][ya:yb, x0:x1]; im = im if px == PX else cv2.resize(im, None, fx=px / PX, fy=px / PX, interpolation=cv2.INTER_AREA)
-                out.append(dict(a=s.a + s.u * s.l * k / n, b=s.a + s.u * s.l * (k + 1) / n, y0=y0, y1=y1, px=px, im=im, open=np.zeros(im.shape[:2], bool), ids=b['ids'], building=b['wall']['building'], street=b['wall']['street']))
+                out.append(dict(a=s.a + s.u * s.l * k / n, b=s.a + s.u * s.l * (k + 1) / n, y0=y0, y1=y1, px=px, im=im, open=np.zeros(im.shape[:2], bool), dull=(k + .5) / n < told(b['wall']).get('dull', 0), ids=b['ids'], building=b['wall']['building'], street=b['wall']['street']))
         # Where a photo stops part of the way along or up a wall, a pilaster or a ledge covers the join.
         hue = lambda g: '#%02x%02x%02x' % tuple(int(v * .8) for v in np.median(g.reshape(-1, 3), 0)[::-1]); at = lambda t: [round(float(v), 2) for v in s.a + s.u * s.l * t]
         for k in kept:
@@ -302,7 +305,7 @@ def save(town, done, images):
             name = f'{i}_{j}_{len([n for n in names if n[0].startswith(f"{i}_{j}_")])}'; h = min(SIDE, 2 ** math.ceil(math.log2(max(page['y'] + page['row'], 64)))); cv2.imwrite(f'{PUBLIC}/photos/{name}.webp', page['g'][:h], [cv2.IMWRITE_WEBP_QUALITY, 80]); total += os.path.getsize(f'{PUBLIC}/photos/{name}.webp')
             names.append([name, SIDE, h]); out.extend(page['list']); small.append(cv2.resize(page['g'][:h], (SIDE // 8, h // 8), interpolation=cv2.INTER_AREA))
         for b in sorted(bs, key=lambda b: -b['im'].shape[0]):
-            g = np.dstack([b['im'], np.where(b['open'], 2, 255 - 85 * glass(b)).astype(np.uint8)]); g = cv2.copyMakeBorder(g, 6, 6, 6, 6, cv2.BORDER_REPLICATE); h, w = g.shape[:2]
+            g = np.dstack([b['im'], np.where(b['open'], 2, 255 - 85 * glass(b) * (not b['dull'])).astype(np.uint8)]); g = cv2.copyMakeBorder(g, 6, 6, 6, 6, cv2.BORDER_REPLICATE); h, w = g.shape[:2]
             if page is not None and page['x'] + w > SIDE: page.update(x=0, y=page['y'] + page['row'], row=0)
             if page is None or page['y'] + h > SIDE: close(); page = dict(g=np.full((SIDE, SIDE, 4), (90, 90, 90, 2), np.uint8), x=0, y=0, row=0, list=[], n=0)
             page['g'][page['y']:page['y'] + h, page['x']:page['x'] + w] = g
@@ -312,7 +315,7 @@ def save(town, done, images):
     for s in small: wide[y:y + len(s)] = s; rows.append(y); y += len(s)
     cv2.imwrite(f'{PUBLIC}/photos/small.webp', wide, [cv2.IMWRITE_WEBP_QUALITY, 70]); tone = {}
     # The drawn floors above take the photos' shade, unless those show only the foot of a tower.
-    for k in {b['building'] for b in on if max(c['y1'] for c in on if c['building'] == b['building']) > .4 * town.buildings[b['building']]['h']}: p = np.vstack([b['im'][~b['open']].reshape(-1, 3)[::97] for b in on if b['building'] == k]); l = p.mean(1); p = p[(l >= np.percentile(l, 45)) & (l <= np.percentile(l, 90))]; tone[k] = '#%02x%02x%02x' % tuple(int(v) for v in np.median(p, 0)[::-1])
+    for k in {b['building'] for b in on if max(c['y1'] for c in on if c['building'] == b['building']) > .4 * town.buildings[b['building']]['h']}: p = np.vstack([b['im'][~b['open']].reshape(-1, 3)[::97] for b in on if b['building'] == k and (b['y0'] > 0 or not any(c['y0'] > 0 for c in on if c['building'] == k))]); l = p.mean(1); p = p[(l >= np.percentile(l, 45)) & (l <= np.percentile(l, 90))]; tone[k] = '#%02x%02x%02x' % tuple(int(v) for v in np.median(p, 0)[::-1])
     who = [[k, images[k]['creator']['username'], time.gmtime(images[k]['captured_at'] / 1000).tm_year] for k in ids]
     with open(f'{PUBLIC}/data/photos.json', 'w') as f: json.dump(dict(licence='CC BY-SA 4.0, Mapillary contributors; changed: flattened, joined, recoloured', sheets=[n + [y] for n, y in zip(names, rows)], small=[SIDE // 8, len(wide)], pieces=out, joins=JOINS, tones=tone, sources=who), f, separators=(',', ':'))
     for f in os.listdir(f'{PUBLIC}/photos'):  # sheets of an earlier run
@@ -326,20 +329,50 @@ def sheet(done, path, wide=2400):
     for n, b in enumerate(done):
         g = np.full((H, 70, 3), 60, np.uint8)
         if b['im'] is not None: k = min(300 / b['im'].shape[0], (wide - 20) / b['im'].shape[1]); g = cv2.resize(b['im'], None, fx=k, fy=k, interpolation=cv2.INTER_AREA); g = cv2.copyMakeBorder(g, 0, H - g.shape[0], 0, max(0, 200 - g.shape[1]) + 8, cv2.BORDER_CONSTANT, value=(25, 25, 25))
-        cv2.putText(g, f"{n} {b['seen']:.0%}" + (f" of {len(b['ids'])} fit {b['fit']:.2f} deep {np.mean(b['w'].deep[0]):.1f} {np.mean(b['w'].deep[1]):.1f}" if b['im'] is not None else ''), (3, H - 8), cv2.FONT_HERSHEY_SIMPLEX, .42, (0, 255, 255), 1, cv2.LINE_AA)
+        cv2.putText(g, f"{b.get('name', n)} {b['seen']:.0%}" + (f" of {len(b['ids'])} fit {b['fit']:.2f} deep {np.mean(b['w'].deep[0]):.1f}" if b['im'] is not None else ''), (3, H - 8), cv2.FONT_HERSHEY_SIMPLEX, .42, (0, 255, 255), 1, cv2.LINE_AA)
         if x + g.shape[1] > wide: rows.append(row); row, x = [], 0
         row.append(g); x += g.shape[1]
     rows.append(row); cv2.imwrite(path, np.vstack([cv2.copyMakeBorder(np.hstack(r), 0, 0, 0, wide - sum(g.shape[1] for g in r), cv2.BORDER_CONSTANT) for r in rows if r]), [cv2.IMWRITE_JPEG_QUALITY, 88])
 
-def ready(town, photos, deep): global SHARED; SHARED = town, photos, deep; cv2.setNumThreads(1)
+AUTO = True
+def ready(town, photos, deep, auto): global SHARED, AUTO; SHARED, AUTO = (town, photos, deep), auto; cv2.setNumThreads(1)
 def one(a): return bake(SHARED[0], a[1], SHARED[1], SHARED[2].get(a[0]))
 
+def part(name):
+    """The walls of a part, its photos and the walls' depths."""
+    town = Town(); x0, z0, x1, z1, street, least, _ = PARTS[name]; walls = [w for w in town.walls() if x0 <= (w['a'][0] + w['b'][0]) / 2 < x1 and z0 <= (w['a'][1] + w['b'][1]) / 2 <= z1 and street in w['street'] and math.dist(w['a'], w['b']) > least]
+    with open(f'{DIR}/images.json') as f: images = {i['id']: i for i in json.load(f)}
+    have = {k: i for k, i in images.items() if os.path.exists(f'{DIR}/img/{k}.jpg')}; photos, deep = fitted(town, walls, have, f'{DIR}/fit_{name}.json', lambda q: Photo(have[q['id']], q['cam'], np.array(q['R']), np.array(q['c']), q['sfm']))
+    return town, walls, photos, deep
+def finish(name, path=None):
+    town, walls, photos, deep = part(name); t = time.time()
+    with cf.ProcessPoolExecutor(4, initializer=ready, initargs=(town, photos, deep, bool(PARTS[name][6]))) as ex: done = list(ex.map(one, enumerate(walls)))
+    for b in done: b['w'].views = []
+    l = sum(b['w'].l for b in done); off = [o for b in done for o in b.get('off', [])]; print(f"{name}: {round(time.time() - t)} s; {sum(b['w'].l for b in done if b['im'] is not None) / l:.0%} of {l:.0f} m of wall gets photos, which differ by {np.median(off or [0]) * 100:.0f} cm (middle) before the last fitting")
+    for n, b in enumerate(done): b['name'] = f"{n} ({(b['wall']['a'][0] + b['wall']['b'][0]) / 2:.0f},{(b['wall']['a'][1] + b['wall']['b'][1]) / 2:.0f}) {b['w'].l:.0f}m"
+    with open(f'{DIR}/part_{name}.pkl', 'wb') as f: pickle.dump(done, f)
+    if path: even(done); trim(done); sheet(done, path)
+def views(name, path, most=7):
+    town, walls, photos, deep = part(name); rows = []
+    for n, w in enumerate(walls):
+        s = Wall(town, w, photos); s.deep = deep.get(n) or s.deep; got = []
+        if s.l < 5: continue
+        for q, _ in s.views: im, ok, v = s.flat(q, 12); got.append((v.mean() * (1 if q.i['captured_at'] > 1.6e12 else .5), q, im, ok, v))
+        row = []
+        for _, q, im, ok, v in sorted(got, key=lambda g: -g[0])[:most]:
+            im = np.where(ok[..., None], im, im // 3).astype(np.uint8); k = min(320 / im.shape[1], 170 / im.shape[0]); im = cv2.resize(im, None, fx=k, fy=k); im = cv2.copyMakeBorder(im, 16, 174 - im.shape[0], 0, 328 - im.shape[1], cv2.BORDER_CONSTANT); y = time.gmtime(q.i['captured_at'] / 1000)
+            cv2.putText(im, f'{n}: {q.id[-6:]} {y.tm_year % 100}-{y.tm_mon} {v.mean():.2f}', (2, 12), 0, .42, (0, 255, 255), 1); row.append(im)
+        row += [np.zeros((190, 328, 3), np.uint8)] * (most - len(row)); rows.append(np.hstack(row))
+    cv2.imwrite(path, np.vstack(rows), [cv2.IMWRITE_JPEG_QUALITY, 88])
+def join():
+    done = []
+    for name in PARTS:
+        if not os.path.exists(f'{DIR}/part_{name}.pkl'): print('not baked yet:', name); continue
+        with open(f'{DIR}/part_{name}.pkl', 'rb') as f: done += pickle.load(f)
+    with open(f'{DIR}/images.json') as f: images = {i['id']: i for i in json.load(f)}
+    even(done); trim(done); save(Town(), cut(done), images)
+
 if __name__ == '__main__':
-    x0, z0, x1, z1 = map(float, sys.argv[1:5]); town = Town(); photos = align(town)
-    walls = [w for w in town.walls() if x0 <= (w['a'][0] + w['b'][0]) / 2 <= x1 and z0 <= (w['a'][1] + w['b'][1]) / 2 <= z1 and math.dist(w['a'], w['b']) > 2]; cv2.setNumThreads(1); t = time.time(); deep = fitted(town, walls, photos, f'{DIR}/fit.json'); print(round(time.time() - t), 's to fit'); t = time.time()
-    with cf.ProcessPoolExecutor(6, initializer=ready, initargs=(town, photos, deep)) as ex: done = list(ex.map(one, enumerate(walls)))
-    for n, b in enumerate(done): w = b['wall']; print(f"{n:3} {w['street']:14} {b['w'].l:5.1f} m, {len(b['w'].views):2} photos, seen {b['seen']:4.0%} {b.get('why') or ('' if b['im'] is not None else 'too little seen')}")
-    l = sum(b['w'].l for b in done); print(round(time.time() - t), 's;', f"{sum(b['w'].l for b in done if b['im'] is not None) / l:.0%} of {l:.0f} m of wall gets photos")
-    off = [o for b in done for o in b.get('off', [])]; print(f'photos of one wall differ by {np.median(off) * 100:.0f} cm (middle), {np.percentile(off, 90) * 100:.0f} cm (nine in ten) before they are fitted together, {len(off)} photos')
-    even(done); trim(done); save(town, cut(done), {q.id: q.i for q in photos})
-    if len(sys.argv) > 5: sheet(done, sys.argv[5])
+    cv2.setNumThreads(1); what = {'part': finish, 'views': views, 'join': join}.get(sys.argv[1] if len(sys.argv) > 1 else '')
+    if not what: sys.exit(__doc__)
+    what(*sys.argv[2:])

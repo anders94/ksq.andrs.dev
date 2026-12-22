@@ -1,7 +1,8 @@
 """Makes the photos agree: finds the same details in every two photos of a wall, and moves all the cameras together,
 and the real depth of each stretch of wall, until they fall on the same spot."""
-import concurrent.futures as cf, hashlib, itertools, json, math, os
-import cv2, numpy as np
+import concurrent.futures as cf, itertools, json, math, os
+import cv2, numpy as np, shapely
+import photos_align
 
 PX, STRETCH = 20, 8   # pixels a metre when matching; metres of wall that share one depth
 SHARED = None
@@ -93,17 +94,14 @@ def fit(town, walls, photos, rounds=(1.5, .9, .6), workers=6, say=True):
         if say: print(f'round {turn_ + 1}: {K} matches, {len(set(i) | set(j))} of {N} photos; kept-out ones miss by {np.median(before[test]) * 100:.0f} cm, now {np.median(after[test]) * 100:.0f} (nine in ten {np.percentile(after[test], 90) * 100:.0f}); photos moved {np.median(np.hypot(*moved[:, [0, 2]].T)) * 100:.0f} cm in all')
     return deep
 
-def fitted(town, walls, photos, path):
-    """The same, from last time if nothing has changed."""
-    with open(__file__, 'rb') as f: h = hashlib.sha256(f.read())
-    for q in photos: h.update(q.id.encode() + np.round(np.append(q.c, q.R), 4).tobytes())
-    for w in walls: h.update(np.round(np.append(w['a'], w['b']), 3).tobytes())
-    key = h.hexdigest()
+def fitted(town, walls, photos, path, make):
+    """The photos where they belong and the depth of each wall: from last time if there is a file (delete it to fit again)."""
+    here = [[float(v) for v in (*w['a'], *w['b'])] for w in walls]
     if os.path.exists(path):
         with open(path) as f: old = json.load(f)
-        if old['key'] == key:
-            for q, (c, R) in zip(photos, old['photos']): q.c, q.R = np.array(c), np.array(R)
-            return {int(n): [np.array(v) for v in d] for n, d in old['deep'].items()}
-    deep = fit(town, walls, photos)
-    with open(path, 'w') as f: json.dump(dict(key=key, photos=[(q.c.tolist(), q.R.tolist()) for q in photos], deep={n: [v.tolist() for v in d] for n, d in deep.items()}), f)
-    return deep
+        if np.shape(old['walls']) == np.shape(here) and np.allclose(old['walls'], here, atol=.02):
+            return [make(q) for q in old['photos'] if q['id'] in photos], {int(n): [np.array(v) for v in d] for n, d in old['deep'].items()}
+    near = lambda q: min(shapely.distance(shapely.linestrings([[w['a'], w['b']] for w in walls]), shapely.points(q.c[0], q.c[2]))) < 42
+    use = [q for q in photos_align.align(town, say=False) if near(q)]; deep = fit(town, walls, use)
+    with open(path, 'w') as f: json.dump(dict(walls=here, photos=[dict(id=q.id, cam=q.cam, sfm=q.sfm, c=q.c.tolist(), R=q.R.tolist()) for q in use], deep={n: [v.tolist() for v in d] for n, d in deep.items()}), f)
+    return use, deep

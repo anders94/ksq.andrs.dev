@@ -2,13 +2,14 @@
 """Street photos from Mapillary (CC BY-SA), for the walls along the main streets.
 
     photos_fetch.py survey                  what there is: writes data/raw/mapillary/images.json, coverage.png and samples.jpg
-    photos_fetch.py photos x0 z0 x1 z1 MB   the best photos of the walls in that part of the map, no more than so many MB,
+    photos_fetch.py photos x0 z0 x1 z1 MB [street] [each]
+                                            the best photos of the walls in that part of the map, no more than so many MB,
                                             with their 3D points (sfm/) and the outlines of what is in them (det/)
 
 Needs a client token from mapillary.com/dashboard/developers in data/raw/mapillary.token. It goes to
 graph.mapillary.com in a header and nowhere else: not into addresses, not into what is printed.
 """
-import concurrent.futures as cf, json, math, os, shutil, sys, time, urllib.error, urllib.parse, urllib.request
+import concurrent.futures as cf, json, math, os, shutil, sys, threading, time, urllib.error, urllib.parse, urllib.request
 from collections import Counter, defaultdict
 import cv2, numpy as np
 from shapely.geometry import LineString, box
@@ -18,7 +19,7 @@ from walls import FAR, MAIN, RAW, Town, lonlat, xz
 
 DIR, API, AGENT = os.path.join(RAW, 'mapillary'), 'https://graph.mapillary.com/', 'city-map-build/1.0'
 FIELDS = 'id,geometry,computed_geometry,computed_rotation,computed_compass_angle,compass_angle,computed_altitude,camera_parameters,camera_type,captured_at,width,height,is_pano,quality_score,on_foot,sequence,merge_cc,creator'
-KEEP_FREE, LIMIT = 4e9, 2000
+KEEP_FREE, LIMIT, LARGE = 4e9, 2000, 16e6
 
 class NoEntry(Exception): pass
 def token():
@@ -157,18 +158,20 @@ def choose(walls, images, views, each=9):
         if not gain or max(gain.values()) < .3: return got
         k = max(gain, key=gain.get); got.append(k)
         for j, s in enumerate(want): need[j] -= any(k == o for _, o in s)
-def photos(x0, z0, x1, z1, most):
-    town = Town(); walls = [w for w in town.walls() if x0 <= (w['a'][0] + w['b'][0]) / 2 <= x1 and z0 <= (w['a'][1] + w['b'][1]) / 2 <= z1]
+def photos(x0, z0, x1, z1, most, street='', each=9):
+    town = Town(); walls = [w for w in town.walls() if street in w['street'] and (not street or math.dist(w['a'], w['b']) > 4) and x0 <= (w['a'][0] + w['b'][0]) / 2 <= x1 and z0 <= (w['a'][1] + w['b'][1]) / 2 <= z1]
     with open(f'{DIR}/images.json') as f: images = json.load(f)
-    picks = choose(walls, images, seen(town, walls, images)); size = [0]; [os.makedirs(f'{DIR}/{d}', exist_ok=True) for d in ('img', 'sfm', 'det')]
+    picks = choose(walls, images, seen(town, walls, images), int(each)); size, under, room = [0], [0], threading.Lock(); [os.makedirs(f'{DIR}/{d}', exist_ok=True) for d in ('img', 'sfm', 'det')]
     def one(k):
         i = images[k]; at, big = f"{DIR}/img/{i['id']}.jpg", 'thumb_original_url' if i.get('is_pano') else 'thumb_2048_url'; note = f"{DIR}/det/{i['id']}.json"
         if os.path.exists(at) and os.path.exists(note): return 'had'
-        if size[0] > most * 1e6: return 'over the limit'
+        with room:  # what is under way counts too, as if each were a large one
+            if size[0] + (under[0] + 1) * LARGE > most * 1e6: return 'over the limit'
+            under[0] += 1
         try:
             d = ask(i['id'], fields=f'{big},sfm_cluster,detections.value,detections.geometry'); c = d['sfm_cluster']; points = f"{DIR}/sfm/{c['id']}.z"
             if not os.path.exists(points):
-                b = download(c['url']); part = f"{points}.{i['id']}"
+                b = download(c['url']); size[0] += len(b); part = f"{points}.{i['id']}"
                 with open(part, 'wb') as f: f.write(b)
                 os.replace(part, points)
             b = download(d[big]); size[0] += len(b)
@@ -176,11 +179,13 @@ def photos(x0, z0, x1, z1, most):
             with open(note, 'w') as f: json.dump(dict(sfm=str(c['id']), what=[[q['value'], q['geometry']] for q in d.get('detections', {}).get('data', [])]), f)
             return 'new'
         except (ValueError, KeyError, OSError) as e: return repr(e)[:90]
+        finally:
+            with room: under[0] -= 1
     with cf.ThreadPoolExecutor(8) as ex: how = Counter(ex.map(one, picks))
     print(len(walls), 'walls;', len(picks), 'photos chosen', dict(sorted(Counter(year(images[k]) for k in picks).items())), dict(how), f'{size[0] / 1e6:.0f} MB')
 
 if __name__ == '__main__':
-    if sys.argv[1:] != ['survey'] and not (len(sys.argv) == 7 and sys.argv[1] == 'photos'): sys.exit(__doc__)
+    if sys.argv[1:] != ['survey'] and not (7 <= len(sys.argv) <= 9 and sys.argv[1] == 'photos'): sys.exit(__doc__)
     KEY = token()
-    try: survey() if sys.argv[1] == 'survey' else photos(*map(float, sys.argv[2:]))
+    try: survey() if sys.argv[1] == 'survey' else photos(*map(float, sys.argv[2:7]), *sys.argv[7:])
     except NoEntry as e: sys.exit(str(e))
