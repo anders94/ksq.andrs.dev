@@ -1,6 +1,7 @@
 // Everything that stands still: ground, kerbs, water, buildings, paint.
 import * as THREE from 'three';
 import { WALK, WATER, rng } from './map.js';
+export { NOISE, GROUND, wall, flat, tess };
 import { shared } from './sky.js';
 
 const NOISE = `
@@ -35,16 +36,33 @@ function flat(rings) {
   return { pts, tri };
 }
 
-const GROUND = { road: [0, 0x4b4d50], brick: [1, 0x8d5e4c], concrete: [2, 0x9d9b95], path: [3, 0x7d7b77], plaza: [4, 0x99948a], lot: [0, 0x55575a], pitch: [6, 0x557a45], grass: [6, 0x5f7440], yard: [7, 0x85847a] };
+/** Cuts the triangles smaller wherever their edges cross a slope, and calls out with each. Edges are judged by
+    themselves, so two triangles that share one cut it alike and no gap opens between them. */
+function tess(pts, tri, steep, out) {
+  const go = (a, b, c, n) => {
+    const e = [[a, b, c], [b, c, a], [c, a, b]].map(([p, q, r]) => [Math.hypot(p[0] - q[0], p[1] - q[1]), p, q, r]).filter(([l, p, q]) => l > 5 && steep(p, q)).sort((p, q) => q[0] - p[0])[0];
+    if (!e || n > 60) return out(a, b, c); const [, p, q, r] = e, m = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2]; go(p, m, r, n + 1); go(m, q, r, n + 1);
+  };
+  for (const t of tri) go(pts[t[0]], pts[t[1]], pts[t[2]], 0);
+}
+const GROUND = { road: [0, 0x4b4d50], brick: [1, 0x8d5e4c], concrete: [2, 0x9d9b95], path: [3, 0x7d7b77], plaza: [4, 0x99948a], lot: [0, 0x55575a], pitch: [6, 0x557a45], grass: [6, 0x5f7440], yard: [7, 0x85847a], bed: [3, 0x57524c] };
 
 export function ground(map) {
   const out = new THREE.Group(), heap = new Heap(['kind', 1]);
-  for (const k in GROUND) {
+  const touch = (a, b) => map.ramps.some(({ box: [x0, z0, x1, z1] }) => Math.max(a[0], b[0]) > x0 && Math.min(a[0], b[0]) < x1 && Math.max(a[1], b[1]) > z0 && Math.min(a[1], b[1]) < z1);
+  for (const k in map.ground) {
+    if (k === 'water') continue;
     const [kind, hex] = GROUND[k], c = new THREE.Color(hex), y = k === 'road' ? 0 : WALK;
     for (const rings of map.ground[k]) {
       const { pts, tri } = flat(rings), at = heap.count;
-      for (const [x, z] of pts) heap.v(x, y, z, 0, 1, 0, c, [kind]);
-      for (const t of tri) heap.i.push(at + t[0], at + t[1], at + t[2]);
+      if (!rings.some(r => r.some((p, i) => touch(p, r[(i + 1) % r.length])))) { // the streets are one shape with the blocks as holes
+        for (const [x, z] of pts) heap.v(x, y, z, 0, 1, 0, c, [kind]);
+        for (const t of tri) heap.i.push(at + t[0], at + t[1], at + t[2]); continue;
+      }
+      tess(pts, tri, touch, (...abc) => { // what lies under a bridge stays down
+        const low = map.under((abc[0][0] + abc[1][0] + abc[2][0]) / 3, (abc[0][1] + abc[1][1] + abc[2][1]) / 3);
+        heap.i.push(...abc.map(([x, z]) => heap.v(x, y + (low ? 0 : map.rise(x, z)), z, 0, 1, 0, c, [kind])));
+      });
     }
   }
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .93 });
@@ -75,15 +93,15 @@ export function ground(map) {
           diffuseColor.rgb = mix(diffuseColor.rgb * (.8 + big * .3 + (grain - .5) * .15), lawn, green);
         }`);
   };
-  const m = heap.mesh(mat); m.receiveShadow = true; m.matrixAutoUpdate = false; out.add(m);
+  out.userData.mat = mat; const m = heap.mesh(mat); m.receiveShadow = true; m.matrixAutoUpdate = false; out.add(m);
 
   // Granite kerbs.
   const kerb = new Heap(), granite = new THREE.Color(0x9b9a97);
-  for (const l of map.kerbs) wall(kerb, l, 0, WALK, granite, true);
+  for (const l of map.kerbs) wall(kerb, l, 0, WALK, granite, map.lowly);
   // Sea walls and the sides of bridges.
   const stone = new Heap(), block = new THREE.Color(0x8b8378);
-  for (const l of map.shores) wall(stone, l, WATER - 1, WALK, block, true);
-  for (const l of map.decks) wall(stone, l, WATER - 1, WALK, block, true);
+  for (const l of map.shores) wall(stone, l, WATER - 1, WALK, block);
+  for (const l of map.decks) wall(stone, l, WATER - 1, WALK, block);
   const rough = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .9, side: THREE.DoubleSide });
   out.add(kerb.mesh(rough));
   const sm = rough.clone(), decky = stone.mesh(sm);
@@ -106,26 +124,35 @@ export function ground(map) {
   return out;
 }
 
-function wall(heap, l, y0, y1, c) {
+/** A wall along a line, from y0 to y1 above the ground, or above what base says. */
+function wall(heap, l, y0, y1, c, base) {
+  if (base) l = finer(l);
   for (let i = 1; i < l.length; i++) {
-    const [ax, az] = l[i - 1], [bx, bz] = l[i], d = Math.hypot(bx - ax, bz - az) || 1, nx = (bz - az) / d, nz = -(bx - ax) / d;
-    heap.quad(heap.v(bx, y0, bz, nx, 0, nz, c), heap.v(ax, y0, az, nx, 0, nz, c), heap.v(ax, y1, az, nx, 0, nz, c), heap.v(bx, y1, bz, nx, 0, nz, c));
+    const [ax, az] = l[i - 1], [bx, bz] = l[i], ha = base ? base(ax, az) : 0, hb = base ? base(bx, bz) : 0, d = Math.hypot(bx - ax, bz - az) || 1, nx = (bz - az) / d, nz = -(bx - ax) / d;
+    heap.quad(heap.v(bx, y0 + hb, bz, nx, 0, nz, c), heap.v(ax, y0 + ha, az, nx, 0, nz, c), heap.v(ax, y1 + ha, az, nx, 0, nz, c), heap.v(bx, y1 + hb, bz, nx, 0, nz, c));
   }
+}
+export function finer(l, most = 5) {
+  const out = [l[0]];
+  for (let i = 1; i < l.length; i++) { const [ax, az] = l[i - 1], [bx, bz] = l[i], n = Math.ceil(Math.hypot(bx - ax, bz - az) / most); for (let k = 1; k <= n; k++) out.push([ax + (bx - ax) * k / n, az + (bz - az) * k / n]); }
+  return out;
 }
 
 function railings(map) {
   const heap = new Heap(), c = new THREE.Color(0x4b5358);
-  for (const l of [...map.decks, ...map.shores]) {
-    for (const y of [.45, .8, 1.15]) wall(heap, l, WALK + y - .03, WALK + y + .03, c);
+  for (const l of [...map.decks, ...map.rails]) fence(heap, l, c);
+  const m = heap.mesh(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .55, metalness: .4, side: THREE.DoubleSide }));
+  return m;
+}
+export function fence(heap, l, c, base = () => 0) {
+    if (base.length) l = finer(l);
+    for (const y of [.45, .8, 1.15]) wall(heap, l, WALK + y - .03, WALK + y + .03, c, base.length ? base : null);
     for (let i = 1, left = 0; i < l.length; i++) {
       const [ax, az] = l[i - 1], [bx, bz] = l[i], d = Math.hypot(bx - ax, bz - az); if (!d) continue;
       const ux = (bx - ax) / d, uz = (bz - az) / d;
-      for (let s = left; s < d; s += 2.2) { const x = ax + ux * s, z = az + uz * s; wall(heap, [[x - ux * .04, z - uz * .04], [x + ux * .04, z + uz * .04]], WALK, WALK + 1.2, c); wall(heap, [[x - uz * .04, z + ux * .04], [x + uz * .04, z - ux * .04]], WALK, WALK + 1.2, c); left = s + 2.2; }
+      for (let s = left; s < d; s += 2.2) { const x = ax + ux * s, z = az + uz * s; const h = base(x, z) + WALK; wall(heap, [[x - ux * .04, z - uz * .04], [x + ux * .04, z + uz * .04]], h, h + 1.2, c); wall(heap, [[x - uz * .04, z + ux * .04], [x + uz * .04, z - ux * .04]], h, h + 1.2, c); left = s + 2.2; }
       left -= d;
     }
-  }
-  const m = heap.mesh(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .55, metalness: .4, side: THREE.DoubleSide }));
-  return m;
 }
 
 export function water(map) {
@@ -217,8 +244,9 @@ export function facade() {
 }
 
 export function buildings(map) {
-  const out = new THREE.Group(), tiles = new Map(), mat = facade(), size = 260, col = new THREE.Color(), top = new THREE.Color();
+  const out = new THREE.Group(), tiles = new Map(), mat = out.userData.mat = facade(), size = 260, col = new THREE.Color(), top = new THREE.Color();
   for (const b of map.buildings) {
+    if (b.x) continue;
     const [x, z] = b.r[0][0], key = `${Math.floor(x / size)},${Math.floor(z / size)}`;
     if (!tiles.has(key)) tiles.set(key, new Heap(['cell', 4], ['look', 3]));
     const heap = tiles.get(key), rand = rng(b.d + 1), pal = WALLS[b.s];
@@ -302,24 +330,28 @@ function boxes(heap, b, y, rand) {
 // ------------------------------------------------------------------ paint
 export function paint(map) {
   const heap = new Heap(), white = new THREE.Color(0xc9c9c4), yellow = new THREE.Color(0xc99a2e), green = new THREE.Color(0x2f7d4f), y = .012;
+  let up = 0; const lift = (x, z) => map.hilly(x, z) ? map.base(x, z, up) : 0;
   const strip = (l, off, w, c, dash = 0, gap = 0, h = y) => {
+    if (!dash && l.some(p => map.hilly(...p))) l = finer(l);
     let left = 0, on = true;
     for (let i = 1; i < l.length; i++) {
       const [ax, az] = l[i - 1], [bx, bz] = l[i], d = Math.hypot(bx - ax, bz - az); if (d < .01) continue;
       const ux = (bx - ax) / d, uz = (bz - az) / d;
       for (let s = 0; s < d;) {
         const run = dash ? Math.min(d - s, (on ? dash : gap) - left) : d;
-        if (on) { const p = (t, o) => heap.v(ax + ux * t - uz * o, h, az + uz * t + ux * o, 0, 1, 0, c); heap.quad(p(s, off - w), p(s, off + w), p(s + run, off + w), p(s + run, off - w)); }
+        if (on) { const p = (t, o) => { const x = ax + ux * t - uz * o, z = az + uz * t + ux * o; return heap.v(x, h + lift(x, z), z, 0, 1, 0, c); }; heap.quad(p(s, off - w), p(s, off + w), p(s + run, off + w), p(s + run, off - w)); }
         s += run; if (dash && (left += run) >= (on ? dash : gap) - 1e-6) { left = 0; on = !on; }
       }
     }
   };
-  for (const { kind, line } of map.paint) {
+  for (const { kind, line, up: storey } of map.paint) {
+    up = storey;
     if (kind === 0) { strip(line, -.14, .06, yellow); strip(line, .14, .06, yellow); }
     else if (kind === 1) strip(line, 0, .06, white, 3, 6);
     else if (kind === 2) strip(line, 0, .07, white);
-    else if (kind === 3) { strip(line, 0, .72, green, 7, 26, .009); symbols(heap, line, white); }
+    else if (kind === 3) { strip(line, 0, .72, green, 7, 26, .009); symbols(heap, line, white, lift); }
   }
+  up = 0;
   for (const l of map.zebra) { // bars along the traffic, side by side across the street
     const [ax, az] = l[0], [bx, bz] = l[l.length - 1], d = Math.hypot(bx - ax, bz - az), ux = (bx - ax) / d, uz = (bz - az) / d;
     for (let s = .5; s < d - .3; s += 1.15) { const x = ax + ux * s, z = az + uz * s; strip([[x + uz * 1.4, z - ux * 1.4], [x - uz * 1.4, z + ux * 1.4]], 0, .28, white); }
@@ -334,12 +366,12 @@ export function paint(map) {
 }
 
 /** A bicycle and an arrow, every so often along a lane. */
-function symbols(heap, l, c) {
+function symbols(heap, l, c, lift) {
   const [ax, az] = l[0], [bx, bz] = l[l.length - 1], d = Math.hypot(bx - ax, bz - az); if (d < 14) return;
   const ux = (bx - ax) / d, uz = (bz - az) / d, put = (s, segs) => {
     for (const [x0, y0, x1, y1] of segs) {
       const L = Math.hypot(x1 - x0, y1 - y0) || 1, nx = -(y1 - y0) / L * .05, ny = (x1 - x0) / L * .05;
-      const id = [[x0 - nx, y0 - ny], [x0 + nx, y0 + ny], [x1 + nx, y1 + ny], [x1 - nx, y1 - ny]].map(([x, f]) => heap.v(ax + ux * (s + f) - uz * x, .013, az + uz * (s + f) + ux * x, 0, 1, 0, c));
+      const id = [[x0 - nx, y0 - ny], [x0 + nx, y0 + ny], [x1 + nx, y1 + ny], [x1 - nx, y1 - ny]].map(([x, f]) => { const X = ax + ux * (s + f) - uz * x, Z = az + uz * (s + f) + ux * x; return heap.v(X, .013 + lift(X, Z), Z, 0, 1, 0, c); });
       const p = id.map(i => [heap.p[i * 3], heap.p[i * 3 + 2]]), turn = (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[1][1] - p[0][1]) * (p[2][0] - p[0][0]);
       turn < 0 ? heap.quad(...id) : heap.quad(...id.reverse());
     }

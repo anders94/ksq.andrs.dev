@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { loadMap } from './map.js';
 import { Sky, shared } from './sky.js';
 import { ground, water, buildings, paint } from './city.js';
+import { Bridges } from './bridges.js';
+import { landmarks } from './landmarks.js';
 import { Street } from './street.js';
 import { Traffic } from './traffic.js';
 import { Bike } from './bike.js';
@@ -14,9 +16,9 @@ async function begin() {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap; renderer.toneMapping = THREE.ACESFilmicToneMapping;
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(62, 1, .06, 9000), map = await loadMap(); await breath();
-  const sky = new Sky(renderer, scene); const land_ = ground(map), haze = () => land_.userData.haze.color.copy(scene.fog.color); haze(); scene.add(land_, water(map), paint(map)); await breath();
-  const town = buildings(map); scene.add(town); await breath();
-  const street = new Street(map, scene), traffic = new Traffic(map, street, scene, touch ? 34 : 64, touch ? 70 : 140), bike = new Bike(map, scene), sound = new Sound();
+  const sky = new Sky(renderer, scene); const land_ = ground(map), haze = () => land_.userData.haze.color.copy(scene.fog.color); haze(); scene.add(land_, water(map), paint(map)); const bridges = new Bridges(map, scene, land_.userData.mat); await breath();
+  const town = buildings(map); scene.add(town, landmarks(map, town.userData.mat)); await breath();
+  const street = new Street(map, scene), traffic = new Traffic(map, street, scene, touch ? 34 : 64, touch ? 70 : 140), bike = new Bike(map, scene), sound = new Sound(); street.posts = bridges.posts;
 
   // ---------------------------------------------------------------- state
   let mode = 'map', t = 0, fly = null, name = '', toastTimer; const keys = new Set(), eye = { x: 60, z: 140, far: 1250, turn: -.35, tip: .82 }, been = new Set(JSON.parse(localStorage.getItem('been') ?? '[]')), hold = { on: false, x: 0, y: 0 }, stick = { go: 0, turn: 0 };
@@ -31,12 +33,12 @@ async function begin() {
   };
   const pose = () => ({ p: camera.position.clone(), q: camera.quaternion.clone() });
   function land(x, z, dir, place) {
-    name = '';    sound.start(); bike.put(x, z, dir); clearSpot(); overlook(); const a = pose(); bike.see(camera, 0); const b = pose(); show('fly'); canvas.focus();
-    street.update(bike.at, t, 0, true); traffic.cars.forEach(c => c.live = false); traffic.people.forEach(p => p.live = false); traffic.update(bike.at, 0, true);
+    name = '';    sound.start(); bike.put(x, z, dir, map.nearest(x, z, 30)?.edge.up); clearSpot(); overlook(); const a = pose(); bike.see(camera, 0); const b = pose(); show('fly'); canvas.focus();
+    street.update(bike.at, t, 0, true); traffic.cars.forEach(c => c.live = false); traffic.people.forEach(p => p.live = false); traffic.update({ x: bike.at.x, y: bike.y, z: bike.at.z, flying: true }, 0, true);
     fly = { a, b, t: 0, len: still ? .01 : 2.6, then: () => { show('ride'); if (place) arrive(place); toast(`${place ? `${place.name}\n${place.note}\n\n` : ''}${touch ? 'Hold anywhere to pedal, slide to steer' : 'W or ↑ to pedal, A D or ← → to steer, S or ↓ to brake, Shift to go faster'}`, 6000); } };
   }
   // Never start inside a parked car or a wall.
-  function clearSpot() { for (let i = 0; i < 12; i++) if (!bike.free(street.solids(bike.at.x, bike.at.z))) break; }
+  function clearSpot() { for (let i = 0; i < 12; i++) if (!bike.free(street.solids(bike.at.x, bike.at.z, bike.y))) break; }
   function arrive(p) { if (been.has(p.name)) return false; been.add(p.name); try { localStorage.setItem('been', JSON.stringify([...been])); } catch { } labels.find(l => l.p === p).b.classList.add('been'); return true; }
   function rise() {
     if (mode !== 'ride') return; const a = pose(); eye.x = bike.at.x; eye.z = bike.at.z; eye.far = 700; overlook(); const b = pose(); show('fly'); $('#street').textContent = name = ''; fly = { a, b, t: 0, len: still ? .01 : 2, up: true, then: () => show('map') };
@@ -90,16 +92,16 @@ async function begin() {
   }
 
   function step(dt) {
-    t += dt; shared.uTime.value = t; const me = { x: bike.at.x, z: bike.at.z, flying: mode !== 'ride' };
+    t += dt; shared.uTime.value = t; const me = { x: bike.at.x, y: bike.y, z: bike.at.z, flying: mode !== 'ride' };
     if (mode === 'ride') {
       const has = (...k) => k.some(c => keys.has(c)); let go = has('KeyW', 'ArrowUp') ? 1 : has('KeyS', 'ArrowDown') ? -1 : 0, turn = (has('KeyD', 'ArrowRight') ? 1 : 0) - (has('KeyA', 'ArrowLeft') ? 1 : 0), fast = has('ShiftLeft', 'ShiftRight');
       if (hold.on && hold.touch) { const f = [...fingers.values()][0]; if (f) { turn = Math.max(-1, Math.min(1, (f[0] - hold.x) / 90)); go = f[1] - hold.y > 70 ? -1 : 1; fast = hold.y - f[1] > 90; } }
       const pad = navigator.getGamepads?.().find(p => p?.connected); if (pad) { const x = pad.axes[0]; if (Math.abs(x) > .15) turn = x; go = pad.buttons[7]?.value > .1 ? pad.buttons[7].value : pad.buttons[6]?.value > .1 ? -1 : go; }
-      const solids = street.solids(me.x, me.z); for (const c of traffic.near) for (const o of [-1.35, 0, 1.35]) solids.push({ x: c.x + Math.cos(c.dir) * o, z: c.z + Math.sin(c.dir) * o, r: .92 });
+      const solids = street.solids(me.x, me.z, bike.y); for (const c of traffic.near) for (const o of [-1.35, 0, 1.35]) solids.push({ x: c.x + Math.cos(c.dir) * o, z: c.z + Math.sin(c.dir) * o, r: .92 });
       const v0 = bike.v, what = bike.ride(dt, go, turn, fast, solids); if (what === 'land') sound.hit(180, .5, .12); else if (what === 'hit' && v0 > 3 && bike.v < v0 * .9) sound.hit(120, .5, .15);
       if (!fingers.size && Math.abs(bike.v) > 1) { bike.lookX *= Math.exp(-dt * 2); bike.lookY *= Math.exp(-dt * 2); }
       sound.ride(bike.v, go <= 0, sky.i === 2);
-      const n = map.nearest(bike.at.x, bike.at.z, 28)?.edge.name ?? ''; if (n && n !== name) $('#street').textContent = name = n;
+      const n = map.nearest(bike.at.x, bike.at.z, 28, bike.y)?.edge.name ?? ''; if (n && n !== name) $('#street').textContent = name = n;
       for (const p of map.places) if (Math.hypot(p.x - bike.at.x, p.z - bike.at.z) < 55 && arrive(p)) toast(`${p.name}\n${p.note}\n${been.size} of ${map.places.length} places`, 4500);
     }
     if (mode !== 'map') { me.x = bike.at.x; me.z = bike.at.z; for (const c of traffic.update(me, dt)) sound.honk(Math.hypot(c.x - me.x, c.z - me.z)); }
@@ -111,7 +113,7 @@ async function begin() {
       if (fly.t >= 1) { const f = fly.then; fly = null; f(); }
     } else if (mode === 'map') { const s = eye.far * dt * .7; if (keys.has('ArrowLeft') || keys.has('KeyA')) eye.x -= s; if (keys.has('ArrowRight') || keys.has('KeyD')) eye.x += s; if (keys.has('ArrowUp') || keys.has('KeyW')) eye.z -= s; if (keys.has('ArrowDown') || keys.has('KeyS')) eye.z += s; bound(); overlook(); }
     else bike.see(camera, t);
-    const close = mode !== 'map', at = close ? bike.at : v.set(eye.x, 0, eye.z).clone(); street.update(at, t, dt);
+    const close = mode !== 'map', at = close ? bike.at : v.set(eye.x, 0, eye.z).clone(); street.update(at, t, dt); bridges.update(dt);
     const near = camera.position.y > 60 ? 4 : .06; if (camera.near !== near) { camera.near = near; camera.updateProjectionMatrix(); }
     const reach = close ? 95 : Math.min(900, eye.far * .75), sc = sky.sun.shadow.camera; if (Math.abs(sc.right - reach) > reach * .1) { sc.left = sc.bottom = -reach; sc.right = sc.top = reach; sc.updateProjectionMatrix(); }
     sky.follow(at, camera.position.y); renderer.render(scene, camera); if (mode === 'map') tags(); else if (count++ % 3 === 0) little();
@@ -125,6 +127,6 @@ async function begin() {
   };
   show('map'); overlook(); street.update(new THREE.Vector3(eye.x, 0, eye.z), 0, 0, true); draw(0); $('#cover').classList.add('gone');
   renderer.setAnimationLoop(frame);
-  if (import.meta.env.DEV) window.game = { map, bike, sky, traffic, street, eye, camera, renderer, scene, keys, act, land, step, draw, get mode() { return mode; } };
+  if (import.meta.env.DEV) window.game = { map, bridges, bike, sky, traffic, street, eye, camera, renderer, scene, keys, act, land, step, draw, get mode() { return mode; } };
 }
 begin().catch(e => { console.error(e); $('#cover span').textContent = navigator.onLine === false ? 'You seem to be offline.' : `The streets could not be built: ${e.message}`; });

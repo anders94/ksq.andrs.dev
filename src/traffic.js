@@ -1,6 +1,6 @@
 // Cars that keep to their lane and stop at red; people who walk about.
 import * as THREE from 'three';
-import { WALK, along, measure, rng } from './map.js';
+import { along, measure, rng } from './map.js';
 import { car, carLights, merge, tube, ball, box } from './shapes.js';
 import { PAINTS } from './street.js';
 
@@ -14,7 +14,8 @@ export class Traffic {
     this.meshes = [0, 1].map(k => [inst(car(k), street.shiny, cars), inst(carLights(k), street.glow, cars, false)]);
     this.cars = Array.from({ length: cars }, (_, i) => ({ suv: i % 2, c: PAINTS[Math.floor(this.rand() * PAINTS.length)], live: false, v: 0, wait: 0 }));
 
-    this.paths = map.walks.map(measure).filter(l => l.len > 25);
+    this.paths = map.walks.map(w => ({ ...measure(w.line), up: w.up })).filter(l => l.len > 25);
+    this.turnQ = new THREE.Quaternion(); this.level = new THREE.Vector3(0, 0, 1);
     const cloth = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .9 });
     this.parts = [
       inst(merge([tube([0, .84, 0], [.01, 1.42, 0], .15, 0xffffff, .19, 10), ball(.19, .01, 1.42, 0, 0xffffff, .8, .5, 1.1)]), cloth, people),
@@ -39,7 +40,7 @@ export class Traffic {
       if (d > 330 || d < (first ? 25 : 130)) continue;
       const fwd = e.one || this.rand() < .5; Object.assign(c, { edge: i, fwd, s: fwd ? s : e.len - s, live: true, wait: 0, v: 5 });
       const t = this.target(c); if (this.cars.some(o => o !== c && o.live && Math.hypot(o.x - t.x, o.z - t.z) < 10)) continue;
-      c.x = t.x; c.z = t.z; c.dir = t.dir; return;
+      c.x = t.x; c.z = t.z; c.dir = t.dir; c.y = map.base(t.x, t.z, map.edges[i].up); c.tip = 0; return;
     }
     c.live = false;
   }
@@ -68,9 +69,9 @@ export class Traffic {
       const e = this.map.edges[c.edge], stop = this.stop.get(c.edge * 2 + (c.fwd ? 1 : 0)); let want = [15, 13, 12, 11, 10.5, 9, 8][e.kind] ?? 8;
       if (stop && stop.now > 0 && c.s < stop.s + .5) want = Math.min(want, Math.sqrt(Math.max(0, stop.s - 3.2 - c.s) * 5));
       if (e.len - c.s < 14) want = Math.min(want, 6.5);
-      const fx = Math.cos(c.dir), fz = Math.sin(c.dir), look = (x, z, r, keep) => { const dx = x - c.x, dz = z - c.z, f = dx * fx + dz * fz, l = Math.abs(dz * fx - dx * fz); if (f > 0 && f < 22 && l < r) want = Math.min(want, Math.sqrt(Math.max(0, f - keep) * 5)); };
-      for (const o of this.cars) if (o !== c && o.live && Math.cos(o.dir - c.dir) > -.3) look(o.x, o.z, 1.7, 6.2);
-      const was = want; look(me.x, me.z, 1.5, 4.5); if (want < was && want < 1 && c.v < 1.5 && !c.beeped && !me.flying) { c.beeped = true; honk.push(c); } else if (want === was && c.v > 4) c.beeped = false;
+      const fx = Math.cos(c.dir), fz = Math.sin(c.dir), look = (x, z, r, keep, y = c.y) => { if (Math.abs(y - c.y) > 2.5) return; const dx = x - c.x, dz = z - c.z, f = dx * fx + dz * fz, l = Math.abs(dz * fx - dx * fz); if (f > 0 && f < 22 && l < r) want = Math.min(want, Math.sqrt(Math.max(0, f - keep) * 5)); };
+      for (const o of this.cars) if (o !== c && o.live && Math.cos(o.dir - c.dir) > -.3) look(o.x, o.z, 1.7, 6.2, o.y);
+      const was = want; look(me.x, me.z, 1.5, 4.5, me.y); if (want < was && want < 1 && c.v < 1.5 && !c.beeped && !me.flying) { c.beeped = true; honk.push(c); } else if (want === was && c.v > 4) c.beeped = false;
       c.v += Math.max(-7 * dt, Math.min(2.4 * dt, want - c.v)); c.v = Math.max(0, c.v); c.wait = c.v < .2 ? c.wait + dt : 0; c.s += c.v * dt;
       if (c.s >= e.len && !this.turn(c)) { c.live = false; continue; }
       const t = this.target(c, 1.5), dx = t.x - c.x, dz = t.z - c.z, d = Math.hypot(dx, dz);
@@ -78,8 +79,12 @@ export class Traffic {
         const a = Math.atan2(dz, dx), turn = Math.atan2(Math.sin(a - c.dir), Math.cos(a - c.dir)); c.dir += Math.max(-1.8, Math.min(1.8, turn * 3)) * dt * Math.min(1, c.v / 2);
         const pull = 1 - Math.exp(-dt * Math.min(3, c.v * .5)); c.x += dx * pull * .35 + Math.cos(c.dir) * c.v * dt * .65 + dx / d * c.v * dt * .35 * Math.min(1, d); c.z += dz * pull * .35 + Math.sin(c.dir) * c.v * dt * .65 + dz / d * c.v * dt * .35 * Math.min(1, d);
       }
-      M.compose(P.set(c.x, 0, c.z), Q.setFromAxisAngle(UP, -c.dir), ONE); const k = c.suv, i = n[k]++; for (const m of this.meshes[k]) m.setMatrixAt(i, M); this.meshes[k][0].setColorAt(i, C.set(c.c));
-      if (Math.hypot(c.x - me.x, c.z - me.z) < 14) this.near.push(c);
+      if (this.map.hilly(c.x, c.z)) {
+        const up = this.map.edges[c.edge].up, h = o => this.map.base(c.x + Math.cos(c.dir) * o, c.z + Math.sin(c.dir) * o, up), y = h(0), k = Math.min(1, dt * 8);
+        c.y += (y - c.y) * (Math.abs(y - c.y) > 2 ? 1 : k); c.tip += (Math.atan2(Math.max(-.6, Math.min(.6, h(1.4) - h(-1.4))), 2.8) - c.tip) * k;
+      } else c.y = c.tip = 0;
+      M.compose(P.set(c.x, c.y, c.z), Q.setFromAxisAngle(UP, -c.dir).multiply(this.turnQ.setFromAxisAngle(this.level, c.tip)), ONE); const k = c.suv, i = n[k]++; for (const m of this.meshes[k]) m.setMatrixAt(i, M); this.meshes[k][0].setColorAt(i, C.set(c.c));
+      if (Math.hypot(c.x - me.x, c.z - me.z) < 14 && Math.abs(c.y - (me.y ?? 0)) < 2.5) this.near.push(c);
     }
     this.meshes.forEach((ms, k) => ms.forEach(m => { m.count = n[k]; m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }));
     this.crowd(me, dt, first); return honk;
@@ -98,7 +103,7 @@ export class Traffic {
         const q = along(p.l, p.s), dir = q.dir + (p.back ? Math.PI : 0), dx = q.x - me.x, dz = q.z - me.z, d = Math.hypot(dx, dz);
         const run = d < 3.2 && !me.flying ? (3.2 - d) / (d || 1) * .55 : 0; p.ax += (dx * run - p.ax) * Math.min(1, dt * 5); p.az += (dz * run - p.az) * Math.min(1, dt * 5);
         p.x = q.x - Math.sin(dir) * p.off + p.ax; p.z = q.z + Math.cos(dir) * p.off + p.az; p.step += p.v * dt * 4.4;
-        M.compose(P.set(p.x, this.map.floor(p.x, p.z) + Math.abs(Math.cos(p.step)) * .025, p.z), Q.setFromAxisAngle(UP, -dir), P.clone().setScalar(p.h));
+        M.compose(P.set(p.x, this.map.level(p.x, p.z, p.l.up) + Math.abs(Math.cos(p.step)) * .025, p.z), Q.setFromAxisAngle(UP, -dir), P.clone().setScalar(p.h));
       } else M.makeScale(0, 0, 0);
       const sw = Math.sin(p.step) * .48; body.setMatrixAt(i, M); head.setMatrixAt(i, M); hair.setMatrixAt(i, M);
       for (const k of [0, 1]) {

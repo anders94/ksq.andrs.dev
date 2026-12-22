@@ -11,11 +11,18 @@ export async function loadMap() {
     return out;
   };
   for (const kind in m.ground) m.ground[kind] = m.ground[kind].map(p => p.map(line));
-  for (const n of ['kerbs', 'shores', 'decks', 'tracks', 'zebra', 'walks']) m[n] = m[n].map(line);
-  m.paint = m.paint.map(([kind, l]) => ({ kind, line: line(l) }));
+  for (const n of ['kerbs', 'shores', 'decks', 'rails', 'red', 'green', 'zebra']) m[n] = m[n].map(line);
+  m.paint = m.paint.map(([kind, l, up]) => ({ kind, line: line(l), up }));
+  m.walks = m.walks.map(([l, up]) => ({ line: line(l), up }));
+  m.holes = m.holes.map(p => p.map(line));
+  m.ramps = m.ramps.map(r => ({ ...r, ...measure(line(r.line)) }));
+  m.strips = m.strips.map((t, i) => {
+    for (const k in t.kinds) t.kinds[k] = t.kinds[k].map(p => p.map(line));
+    return { ...t, id: i + 1, ...measure(line(t.line)), whole: t.whole.map(p => p.map(line)), lid: t.lid.map(p => p.map(line)), kerbs: t.kerbs.map(line), fence: t.fence.map(line) };
+  });
   for (const b of m.buildings) { b.r = b.r.map(line); if (b.g) b.g = line(b.g); b.l ??= 0; }
   m.skyline = m.skyline.map(([r, h, l]) => ({ ring: line(r), h, l }));
-  m.edges = m.edges.map(([a, b, name, one, lanes, R, L, kind, l]) => ({ a, b, name: m.names[name] ?? '', one: !!one, lanes, R, L, kind, ...measure(line(l)) }));
+  m.edges = m.edges.map(([a, b, name, one, lanes, R, L, kind, l, up]) => ({ a, b, up, name: m.names[name] ?? '', one: !!one, lanes, R, L, kind, ...measure(line(l)) }));
   m.at = m.nodes.map(() => []);
   m.edges.forEach((e, i) => { m.at[e.a].push(i); m.at[e.b].push(i); });
   m.signals = m.signals.map(([edge, fwd, s, x, z, dir, phase, group, side]) => ({ edge, fwd: !!fwd, s, x, z, dir, phase, group, side }));
@@ -24,9 +31,8 @@ export async function loadMap() {
 
   // What stops a bike: walls, and the edge of the water.
   const walls = new Cells(8);
-  const ring = r => r.forEach((p, i) => walls.line(p, r[(i + 1) % r.length]));
-  for (const b of m.buildings) if (b.l < 2.2) b.r.forEach(ring);
-  for (const l of [...m.shores, ...m.decks]) for (let i = 1; i < l.length; i++) walls.line(l[i - 1], l[i]);
+  for (const b of m.buildings) if (b.l < 2.2 && b.x !== 2) for (const r of b.r) r.forEach((p, i) => walls.line(p, r[(i + 1) % r.length], null, b.l - 9, b.h));
+  for (const l of [...m.rails, ...m.decks]) for (let i = 1; i < l.length; i++) walls.line(l[i - 1], l[i], null, -9, 1.3);
   m.walls = walls;
   m.ways = new Cells(24);
   for (const e of m.edges) for (let i = 1; i < e.pts.length; i++) m.ways.line(e.pts[i - 1], e.pts[i], e);
@@ -43,25 +49,79 @@ export async function loadMap() {
   g.fillStyle = '#fff'; draw(g, 'road');
   const d = g.getImageData(0, 0, w, h).data, road = new Uint8Array(w * h);
   for (let i = 0; i < road.length; i++) road[i] = d[i * 4 + 3] > 127;
-  m.isRoad = (x, z) => road[Math.floor(z - z0) * w + Math.floor(x - x0)] === 1;
-  m.floor = (x, z) => m.isRoad(x, z) ? 0 : WALK;
+  levels(m, canvas, x0, z0, w, h, road);
   m.inside = (x, z, pad = 4) => x > x0 + pad && x < x1 - pad && z > z0 + pad && z < z1 - pad;
   const c = m.picture = canvas(), q = c.getContext('2d');
   q.fillStyle = '#d9d6cd'; q.fillRect(0, 0, w, h);
   for (const [kind, col] of [['water', '#7fa9c4'], ['grass', '#a9c08d'], ['pitch', '#8db585'], ['road', '#ffffff']]) { q.fillStyle = col; draw(q, kind); }
   q.fillStyle = '#b3aca0'; q.beginPath();
-  for (const b of m.buildings) if (b.l < 2.2) for (const r of b.r) { r.forEach(([x, z], i) => q[i ? 'lineTo' : 'moveTo'](x - x0, z - z0)); q.closePath(); }
+  for (const b of m.buildings) if (b.l < 2.2 && b.x !== 2) for (const r of b.r) { r.forEach(([x, z], i) => q[i ? 'lineTo' : 'moveTo'](x - x0, z - z0)); q.closePath(); }
   q.fill('evenodd');
 
-  m.nearest = (x, z, far = 90) => {
+  // With a height, only the streets at that height.
+  m.nearest = (x, z, far = 90, y) => {
     let best = null, d = far;
     for (const s of m.ways.near(x, z, far)) {
       const [px, pz] = foot(s, x, z), e = Math.hypot(px - x, pz - z);
-      if (e < d) { d = e; best = { edge: s.tag, x: px, z: pz, d: e, dir: Math.atan2(s.bz - s.az, s.bx - s.ax) }; }
+      if (e < d && (y === undefined || Math.abs(m.base(px, pz, s.tag.up) - y) < 2.5)) { d = e; best = { edge: s.tag, x: px, z: pz, d: e, dir: Math.atan2(s.bz - s.az, s.bx - s.ax) }; }
     }
     return best;
   };
   return m;
+}
+
+/** How high a smooth run of heights is, s metres along. */
+function height([from, step, ys], s) { const k = Math.max(0, Math.min(ys.length - 1.001, (s - from) / step)), i = Math.floor(k); return ys[i] + (ys[i + 1] - ys[i]) * (k - i); }
+/** Where the point is beside a measured line: how far along (also past its ends), and how far off. */
+export function beside(e, x, z) {
+  let best = 1e9, s = 0, off = 0;
+  for (let i = 1; i < e.pts.length; i++) {
+    const [ax, az] = e.pts[i - 1], [bx, bz] = e.pts[i], l = e.run[i] - e.run[i - 1] || 1, ux = (bx - ax) / l, uz = (bz - az) / l, t = (x - ax) * ux + (z - az) * uz, c = Math.max(0, Math.min(l, t)), d = Math.hypot(x - ax - ux * c, z - az - uz * c);
+    if (d < best) { best = d; s = e.run[i - 1] + (i === 1 && t < 0 || i === e.pts.length - 1 && t > l ? t : c); off = (x - ax) * -uz + (z - az) * ux; }
+  }
+  return { s, off };
+}
+
+/** Bridges lie over the ground and underpasses below it, so a place can have more than one height. */
+function levels(m, canvas, x0, z0, w, h, road) {
+  const g = canvas().getContext('2d', { willReadFrequently: true });
+  const area = ps => { g.beginPath(); for (const p of ps) for (const r of p) { r.forEach(([x, z], i) => g[i ? 'lineTo' : 'moveTo'](x - x0, z - z0)); g.closePath(); } };
+  for (const t of m.strips) { area(t.whole); g.fillStyle = g.strokeStyle = `rgb(${t.id * 20},0,0)`; g.lineWidth = 1.6; g.stroke(); g.fill('evenodd'); if (t.kinds.road) { area(t.kinds.road); g.fillStyle = `rgb(${t.id * 20},255,0)`; g.fill('evenodd'); } }
+  const a = g.getImageData(0, 0, w, h).data, id = new Uint8Array(w * h), deck = new Uint8Array(w * h), hole = new Uint8Array(w * h);
+  g.clearRect(0, 0, w, h); area(m.holes); g.fillStyle = '#fff'; g.fill('evenodd'); g.globalCompositeOperation = 'destination-out'; g.lineWidth = 1.6; g.stroke();
+  const b = g.getImageData(0, 0, w, h).data;
+  for (let i = 0; i < id.length; i++) { if (a[i * 4 + 3] > 127) { id[i] = Math.round(a[i * 4] / 20); deck[i] = a[i * 4 + 1] > 127; } hole[i] = b[i * 4 + 3] > 127; }
+  const cell = (x, z) => Math.max(0, Math.min(h - 1, Math.floor(z - z0))) * w + Math.max(0, Math.min(w - 1, Math.floor(x - x0)));
+
+  for (const r of m.ramps) { const xs = r.pts.map(p => p[0]), zs = r.pts.map(p => p[1]), k = r.half + r.fall; r.box = [Math.min(...xs) - k, Math.min(...zs) - k, Math.max(...xs) + k, Math.max(...zs) + k]; }
+  const near = (r, x, z) => x > r.box[0] && z > r.box[1] && x < r.box[2] && z < r.box[3];
+  /** How far the ground itself is raised, on the way up to a bridge. */
+  m.rise = (x, z) => {
+    let y = 0;
+    for (const r of m.ramps) if (near(r, x, z)) { const { s, off } = beside(r, x, z), over = Math.max(0, -s, s - r.len), k = Math.max(0, 1 - (Math.max(0, Math.abs(off) - r.half) + over * 4) / r.fall); y = Math.max(y, Math.max(0, height(r.prof, s)) * k * k * (3 - 2 * k)); }
+    return y;
+  };
+  m.strip = (x, z) => m.strips[id[cell(x, z)] - 1];
+  m.stripY = (t, x, z) => height(t.prof, beside(t, x, z).s) + (t.look === 'foot' ? m.rise(x, z) : 0);
+  m.hilly = (x, z) => id[cell(x, z)] > 0 || m.ramps.some(r => near(r, x, z));
+  /** Truly under a bridge, to the centimetre, not just in a square of the grid that one touches. */
+  m.under = (x, z) => { const t = m.strip(x, z); if (!t?.flat) return false; let c = false; for (const p of t.whole) for (const r of p) for (let i = 0, j = r.length - 1; i < r.length; j = i++) if ((r[i][1] > z) !== (r[j][1] > z) && x < (r[j][0] - r[i][0]) * (z - r[i][1]) / (r[j][1] - r[i][1]) + r[i][0]) c = !c; return c; };
+  m.lowly = (x, z) => m.under(x, z) ? 0 : m.rise(x, z);
+  /** The height of the surface: up is 1 for the highest here, −1 for the lowest, 0 for the ground. Without kerbs. */
+  m.base = (x, z, up = 0) => {
+    const c = cell(x, z), t = m.strips[id[c] - 1]; if (!t) return m.rise(x, z);
+    if (hole[c]) return m.stripY(t, x, z); const y = t.flat ? 0 : m.rise(x, z); if (!up || (t.shut && up > 0)) return y;
+    return up > 0 ? Math.max(y, m.stripY(t, x, z)) : Math.min(y, m.stripY(t, x, z));
+  };
+  m.paved = (x, z, up = 0) => { const c = cell(x, z); return id[c] && (hole[c] || up && Math.abs(m.base(x, z, up) - m.base(x, z)) > .3) ? deck[c] === 1 : road[c] === 1; };
+  m.isRoad = (x, z) => m.paved(x, z);
+  m.level = (x, z, up = 0) => m.base(x, z, up) + (m.paved(x, z, up) ? 0 : WALK);
+  /** What a wheel at height y stands on here, or falls to. */
+  m.floor = (x, z, y = 0) => {
+    const c = cell(x, z), t = m.strips[id[c] - 1], g = (t?.flat ? 0 : m.rise(x, z)) + (road[c] ? 0 : WALK); if (!t || t.shut) return g;
+    const s = m.stripY(t, x, z) + (deck[c] ? 0 : WALK); if (hole[c]) return s;
+    const hi = Math.max(g, s), lo = Math.min(g, s); return hi <= y + .7 ? hi : lo;
+  };
 }
 
 function measure(pts) {
@@ -86,8 +146,8 @@ export function foot(s, x, z) {
 /** Line pieces sorted into squares, to find the near ones quickly. */
 class Cells {
   constructor(size) { this.size = size; this.map = new Map(); this.stamp = 0; }
-  line([ax, az], [bx, bz], tag) {
-    const s = { ax, az, bx, bz, tag, seen: 0 }, k = this.size;
+  line([ax, az], [bx, bz], tag, y0 = -99, y1 = 99) {
+    const s = { ax, az, bx, bz, tag, y0, y1, seen: 0 }, k = this.size;
     for (let i = Math.floor(Math.min(ax, bx) / k); i <= Math.floor(Math.max(ax, bx) / k); i++)
       for (let j = Math.floor(Math.min(az, bz) / k); j <= Math.floor(Math.max(az, bz) / k); j++) {
         const key = i * 100003 + j, c = this.map.get(key);

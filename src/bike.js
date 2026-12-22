@@ -5,10 +5,10 @@ import { bikeFrame, wheel, bars, hands, rider, merge, tube, box } from './shapes
 
 export class Bike {
   constructor(map, scene) {
-    this.map = map; this.at = new THREE.Vector3(); this.dir = 0; this.v = 0; this.lean = 0; this.steer = 0; this.y = 0; this.vy = 0; this.air = false; this.spin = 0; this.crank = 0; this.miles = 0; this.behind = false; this.lookX = 0; this.lookY = 0; this.bump = 0; this.eye = 1.55;
+    this.map = map; this.at = new THREE.Vector3(); this.dir = 0; this.v = 0; this.lean = 0; this.steer = 0; this.y = 0; this.vy = 0; this.air = false; this.spin = 0; this.crank = 0; this.miles = 0; this.behind = false; this.lookX = 0; this.lookY = 0; this.bump = 0; this.eye = 1.55; this.slope = 0;
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .5, metalness: .12 }), soft = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .92 });
     const mesh = (g, m = mat) => { const o = new THREE.Mesh(g, m); o.castShadow = o.receiveShadow = true; return o; };
-    this.group = new THREE.Group(); this.tilt = new THREE.Group(); this.group.add(this.tilt); scene.add(this.group);
+    this.group = new THREE.Group(); this.group.rotation.order = 'YZX'; this.tilt = new THREE.Group(); this.group.add(this.tilt); scene.add(this.group);
     this.tilt.add(mesh(bikeFrame()));
     this.back = mesh(wheel()); this.back.position.set(-.55, .34, 0); this.tilt.add(this.back);
     this.fork = new THREE.Group(); this.fork.position.set(.42, 1.0, 0); this.tilt.add(this.fork);
@@ -20,7 +20,7 @@ export class Bike {
     const c = document.createElement('canvas'); c.width = 256; c.height = 176; this.g = c.getContext('2d'); this.pic = new THREE.CanvasTexture(c); this.pic.colorSpace = THREE.SRGBColorSpace; this.pic.anisotropy = 8;
     const s = new THREE.Mesh(new THREE.PlaneGeometry(.092, .063).rotateX(-Math.PI / 2).rotateY(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: this.pic, toneMapped: false })); s.position.set(-.045, .1592, 0); this.fork.add(s); this.shown = -1;
   }
-  put(x, z, dir) { this.at.set(x, 0, z); this.dir = dir; this.v = this.lean = this.steer = this.vy = 0; this.y = this.map.floor(x, z); this.lookX = this.lookY = 0; }
+  put(x, z, dir, up = 0) { this.at.set(x, 0, z); this.dir = dir; this.v = this.lean = this.steer = this.vy = 0; this.y = this.map.level(x, z, up); this.slope = 0; this.lookX = this.lookY = 0; }
   hop() { if (!this.air) { this.vy = 3.1; this.air = true; return true; } }
 
   /** go −1…1, turn −1…1, fast. Returns what happened: 'hit', 'land' or nothing. */
@@ -29,6 +29,7 @@ export class Bike {
     if (!this.air) {
       if (go > 0) this.v += go * Math.max(0, top - this.v) * dt * .62; else if (go < 0) this.v = this.v > .15 ? Math.max(0, this.v - 8.5 * dt) : Math.max(-1.4, this.v - 2.5 * dt);
       this.v -= Math.sign(this.v) * Math.min(Math.abs(this.v), (go ? .05 : .32 + this.v * this.v * .006) * dt);
+      this.v -= Math.sin(this.slope) * 9.8 * dt * (go > 0 && this.slope > 0 ? .25 : .6); // it is an e-bike: it helps uphill
       if (this.v > top) this.v -= (this.v - top) * dt * .8;
     }
     this.steer += (turn - this.steer) * Math.min(1, dt * 5.5);
@@ -43,7 +44,9 @@ export class Bike {
     const { map } = this, [a, b, c, d] = map.box; this.at.x = Math.max(a + 6, Math.min(c - 6, this.at.x)); this.at.z = Math.max(b + 6, Math.min(d - 6, this.at.z));
     const gone = Math.hypot(this.at.x - x0, this.at.z - z0); this.miles += gone / 1609.34;
     if (what && gone < Math.abs(this.v) * dt * .6) this.v *= Math.max(0, 1 - dt * 14); // sliding along a wall costs less than riding into it
-    const floor = map.floor(this.at.x, this.at.z);
+    const floor = map.floor(this.at.x, this.at.z, this.y);
+    if (!this.air && floor < this.y - .5) { this.air = true; this.vy = 0; }
+    if (map.hilly(this.at.x, this.at.z)) { const h = o => map.floor(this.at.x + Math.cos(this.dir) * o, this.at.z + Math.sin(this.dir) * o, this.y + .4), rise = Math.max(-.3, Math.min(.3, h(1.2) - h(-1.2))); this.slope += (Math.atan2(rise, 2.4) - this.slope) * Math.min(1, dt * 5); } else this.slope *= Math.exp(-dt * 5);
     if (this.air) { this.vy -= 9.8 * dt; this.y += this.vy * dt; if (this.y <= floor) { this.y = floor; this.air = false; this.bump = Math.min(1, -this.vy / 4); this.vy = 0; what ??= 'land'; } }
     else { if (Math.abs(floor - this.y) > .05 && Math.abs(this.v) > 1) this.bump = Math.max(this.bump, .35); this.y += (floor - this.y) * Math.min(1, dt * 16); }
     this.bump *= Math.exp(-dt * 7); this.spin -= this.v * dt / .34; if (go > 0) this.crank -= Math.max(2.5, this.v * .95) * dt;
@@ -53,14 +56,14 @@ export class Bike {
   free(solids) {
     let hit = false; const R = .42;
     for (let k = 0; k < 2; k++) {
-      for (const s of this.map.walls.near(this.at.x, this.at.z, R)) { const [x, z] = foot(s, this.at.x, this.at.z), dx = this.at.x - x, dz = this.at.z - z, d = Math.hypot(dx, dz); if (d < R && d > 1e-4) { this.at.x += dx / d * (R - d); this.at.z += dz / d * (R - d); hit = true; } }
+      for (const s of this.map.walls.near(this.at.x, this.at.z, R)) { if (this.y + 1.7 < s.y0 || this.y > s.y1) continue; const [x, z] = foot(s, this.at.x, this.at.z), dx = this.at.x - x, dz = this.at.z - z, d = Math.hypot(dx, dz); if (d < R && d > 1e-4) { this.at.x += dx / d * (R - d); this.at.z += dz / d * (R - d); hit = true; } }
       for (const s of solids) { const dx = this.at.x - s.x, dz = this.at.z - s.z, d = Math.hypot(dx, dz), r = s.r + .32; if (d < r && d > 1e-4) { this.at.x += dx / d * (r - d); this.at.z += dz / d * (r - d); hit = true; } }
     }
     return hit;
   }
   pose(t, night = 0) {
     this.lamp.intensity = night * 120;
-    const { group, tilt } = this; group.position.set(this.at.x, this.y, this.at.z); group.rotation.y = -this.dir; tilt.rotation.x = this.lean; tilt.rotation.z = this.air ? Math.max(-.12, Math.min(.16, this.vy * .05)) : 0;
+    const { group, tilt } = this; group.position.set(this.at.x, this.y, this.at.z); group.rotation.y = -this.dir; group.rotation.z = this.slope; tilt.rotation.x = this.lean; tilt.rotation.z = this.air ? Math.max(-.12, Math.min(.16, this.vy * .05)) : 0;
     this.fork.rotation.y = -this.steer * .5 / (1 + Math.abs(this.v) * .22); this.front.rotation.z = this.back.rotation.z = this.spin; this.body.visible = this.behind;
     for (const { s, t: th, c } of this.legs) {
       const a = this.crank + (s > 0 ? Math.PI : 0), px = -.05 + Math.cos(a) * .17, py = .34 + Math.sin(a) * .17 + .06, hx = -.24, hy = 1.0, dx = px - hx, dy = py - hy, d = Math.min(.88, Math.hypot(dx, dy)), base = Math.atan2(dy, dx), k = Math.acos(Math.min(1, (d * d + .46 * .46 - .44 * .44) / (2 * d * .46))), q = base + k, kx = hx + Math.cos(q) * .46, ky = hy + Math.sin(q) * .46;
@@ -71,10 +74,10 @@ export class Bike {
   }
   see(camera, t) {
     const yaw = this.dir + this.lookX, c = Math.cos(this.dir), s = Math.sin(this.dir);
-    if (this.behind) { const r = 4.1; camera.position.set(this.at.x - Math.cos(yaw) * r, this.y + 2.15 + this.lookY * -2, this.at.z - Math.sin(yaw) * r); camera.up.set(0, 1, 0); camera.lookAt(this.at.x + c * 1.2, this.y + 1.25, this.at.z + s * 1.2); return; }
+    if (this.behind) { const r = 4.1; camera.position.set(this.at.x - Math.cos(yaw) * r, this.y + 2.15 + this.lookY * -2 + Math.max(0, -this.slope) * 4, this.at.z - Math.sin(yaw) * r); camera.up.set(0, 1, 0); camera.lookAt(this.at.x + c * 1.2, this.y + 1.25 + this.slope * 1.2, this.at.z + s * 1.2); return; }
     const sway = Math.sin(this.crank) * .012 * Math.min(1, this.v / 3), side = this.lean * .75 + sway, h = this.eye - this.bump * .07;
     camera.position.set(this.at.x - c * .3 - s * side, this.y + h, this.at.z - s * .3 + c * side);
-    const pitch = -.2 + this.lookY + this.bump * -.03, p = Math.cos(pitch); camera.up.set(-s * this.lean * .55, 1, c * this.lean * .55).normalize();
+    const pitch = -.2 + this.slope * .8 + this.lookY + this.bump * -.03, p = Math.cos(pitch); camera.up.set(-s * this.lean * .55, 1, c * this.lean * .55).normalize();
     camera.lookAt(camera.position.x + Math.cos(yaw) * p, camera.position.y + Math.sin(pitch), camera.position.z + Math.sin(yaw) * p);
   }
 }

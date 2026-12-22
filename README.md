@@ -19,6 +19,7 @@ It covers Mass Ave to Charles Circle and the Boston shore to O'Brien Highway. Th
 to fly to are near the top and the end of `tools/build_map.py`.
 
 - Streets, building parts, trees, signals, docks: © OpenStreetMap contributors, ODbL 1.0. The map file is offered under the same licence.
+- Bridge and underpass heights are judged from clearances, not surveyed; they are set in `tools/build_map.py` under "bridges and underpasses".
 - Kerbs, sidewalks, building heights, street trees: City of Cambridge GIS, PDDL 1.0.
 
 ## Code
@@ -27,7 +28,9 @@ to fly to are near the top and the end of `tools/build_map.py`.
 | --- | --- |
 | `src/map.js` | reads the map; walls, streets and floor for everything else |
 | `src/city.js` | ground, water, buildings, paint |
-| `src/street.js` | trees, lamps, signals, parked cars, docks, the Red Line |
+| `src/bridges.js` | bridges, viaducts, underpasses, stations, trains |
+| `src/landmarks.js` | MIT buildings modelled by hand |
+| `src/street.js` | trees, lamps, signals, parked cars, docks |
 | `src/traffic.js` | moving cars and people |
 | `src/bike.js` | riding, collisions, the view |
 | `src/sky.js`, `src/sound.js`, `src/shapes.js` | light, sound, models |

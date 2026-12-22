@@ -1,0 +1,171 @@
+// Bridges, viaducts and underpasses: their surfaces, sides and supports, and the trains that use them.
+import * as THREE from 'three';
+import { WALK, WATER, along, beside, measure } from './map.js';
+import { GROUND, Heap, fence, finer, flat, tess, wall } from './city.js';
+import { box, merge, tube, ball } from './shapes.js';
+
+const STONE = 0xa9a294, STEEL = 0x5d6a63, CONCRETE = 0x9a978f, DARK = 0x33393b;
+
+export class Bridges {
+  constructor(map, scene, groundMat) {
+    this.map = map; this.posts = []; this.group = new THREE.Group(); scene.add(this.group); this.solid = []; // pieces, merged at the end
+    this.top = new Heap(['kind', 1]); this.side = new Heap(); this.rail = new Heap();
+    this.river = map.ground.water.map(p => p[0]);
+    for (const t of map.strips) { this.surface(t); this.sides(t); this[{ longfellow: 'longfellow', girder: 'girders', viaduct: 'columns', foot: 'columns' }[t.look]]?.(t); }
+    const top = this.top.mesh(groundMat), rough = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .9, side: THREE.DoubleSide }), side = this.side.mesh(rough), rail = this.rail.mesh(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .55, metalness: .4, side: THREE.DoubleSide }));
+    this.plain = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .75, metalness: .05 });
+    this.runs = []; this.trains(map.red, 0xa8242c, 4, 20, 13); this.trains(map.green, 0x2f7a4b, 2, 22, 9);
+    this.station(map.red[0], 1238, 1322, 0x9fb4b8); if (map.green[0]) this.station(map.green[0], 782, 868, 0x9fb4b8);
+    const body = new THREE.Mesh(merge(this.solid), this.plain);
+    for (const m of [top, side, rail, body]) { m.castShadow = m.receiveShadow = true; m.matrixAutoUpdate = false; this.group.add(m); }
+  }
+  wet(x, z) { return this.river.some(r => { let c = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) if ((r[i][1] > z) !== (r[j][1] > z) && x < (r[j][0] - r[i][0]) * (z - r[i][1]) / (r[j][1] - r[i][1]) + r[i][0]) c = !c; return c; }); }
+  inside(t, x, z) { let c = false; for (const p of t.whole) for (const r of p) for (let i = 0, j = r.length - 1; i < r.length; j = i++) if ((r[i][1] > z) !== (r[j][1] > z) && x < (r[j][0] - r[i][0]) * (z - r[i][1]) / (r[j][1] - r[i][1]) + r[i][0]) c = !c; return c; }
+
+  surface(t) {
+    const { map, top, side } = this, c = new THREE.Color(), under = new THREE.Color(0x4d4c49), all = () => true, y = (x, z) => map.stripY(t, x, z);
+    for (const k in t.kinds) {
+      const [kind, hex] = GROUND[k], h = k === 'road' ? 0 : k === 'bed' ? .03 : WALK; c.set(hex);
+      for (const p of t.kinds[k]) { const { pts, tri } = flat(p); tess(pts, tri, all, (...abc) => top.i.push(...abc.map(([x, z]) => top.v(x, y(x, z) + h, z, 0, 1, 0, c, [kind])))); }
+    }
+    for (const l of t.kerbs) wall(side, l, 0, WALK, new THREE.Color(0x9b9a97), y);
+    for (const l of t.fence) { fence(this.rail, l, new THREE.Color(DARK), (x, z) => y(x, z) - .05); for (const [a, b] of pairs(finer(l, 12))) map.walls.line(a, b, null, y(...a) - 1.5, y(...a) + 1.4); }
+    if (t.look !== 'cut') for (const p of t.whole) { const { pts, tri } = flat(p); tess(pts, tri, all, (...abc) => side.i.push(...abc.reverse().map(([x, z]) => side.v(x, y(x, z) - .85, z, 0, -1, 0, under)))); }
+    // Where a street crosses over an underpass.
+    for (const p of t.lid) {
+      const { pts, tri } = flat(p), at = side.count; for (const [x, z] of pts) side.v(x, -.9, z, 0, -1, 0, under); for (const q of tri) side.i.push(at + q[2], at + q[1], at + q[0]);
+      for (const r of p) for (const [a, b] of pairs([...r, r[0]])) {
+        const d = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, mx = (a[0] + b[0]) / 2 + (b[1] - a[1]) / d * .5, mz = (a[1] + b[1]) / 2 - (b[0] - a[0]) / d * .5; if (!this.inside(t, mx, mz)) continue;
+        wall(side, [a, b], -.95, WALK, new THREE.Color(CONCRETE)); fence(this.rail, [a, b], new THREE.Color(DARK)); map.walls.line(a, b, null, -.9, 1.3);
+      }
+    }
+  }
+
+  sides(t) {
+    const { map, side } = this, c = new THREE.Color(t.look === 'longfellow' ? STONE : t.look === 'foot' ? 0xb9bcbc : CONCRETE), steel = new THREE.Color(t.look === 'longfellow' ? STEEL : t.look === 'foot' ? 0xb9bcbc : CONCRETE), rail = new THREE.Color(t.look === 'foot' ? 0x8a9092 : DARK);
+    const deep = t.look === 'girder' ? 1.7 : t.look === 'foot' ? .5 : .95, solid = s => t.solid.some(([a, b]) => s >= a && s <= b), [bx0, bz0, bx1, bz1] = map.box;
+    for (const p of t.whole) for (const r of p) for (const [a, b] of pairs(finer([...r, r[0]], 4))) {
+      const d = Math.hypot(b[0] - a[0], b[1] - a[1]); if (d < .02) continue; const nx = (b[1] - a[1]) / d, nz = -(b[0] - a[0]) / d, mx = (a[0] + b[0]) / 2, mz = (a[1] + b[1]) / 2;
+      if (mx < bx0 + 1 || mz < bz0 + 1 || mx > bx1 - 1 || mz > bz1 - 1) continue;
+      const ox = mx + nx * 2.2, oz = mz + nz * 2.2, y = map.stripY(t, mx, mz), other = map.strip(ox, oz), g = other?.flat ? 0 : map.rise(ox, oz), Y = (x, z) => map.stripY(t, x, z);
+      if (Math.abs(y - g) < .45 && !t.shut && !other) { side_(side, a, b, (x, z) => Math.min(Y(x, z), map.rise(x, z)) - .4, (x, z) => y > g ? Y(x, z) : map.rise(x, z) + WALK, c); continue; }
+      if (Math.abs(y - g) < .45 || (other && other !== t && Math.abs(map.stripY(other, ox, oz) - y) < .8)) { if (!t.shut || t.look === 'viaduct') continue; }
+      if (y > g) {
+        const s = beside(t, mx, mz).s, wet = this.wet(ox, oz); if (solid(s)) { side_(side, a, b, () => (wet ? WATER : g) - 1, (x, z) => Y(x, z) + WALK, c); map.walls.line(a, b, null, -4, y - .3); } else wall(side, [a, b], -deep, WALK, steel, Y);
+        if (t.shut) wall(side, [a, b], WALK, .8, c, Y); else { fence(this.rail, [a, b], rail, Y); map.walls.line(a, b, null, y - 1.2, y + 1.4); }
+      } else {
+        const G = (x, z) => other?.flat ? 0 : map.rise(x + nx * .5, z + nz * .5);
+        if (t.lid.some(p => within(p[0], mx - nx * .8, mz - nz * .8))) { side_(side, a, b, (x, z) => Y(x, z) - .3, () => -.8, c); map.walls.line(a, b, null, y - 1.5, -.5); continue; } // a street goes over here
+        side_(side, a, b, (x, z) => Y(x, z) - .3, (x, z) => G(x, z) + WALK, c); fence(this.rail, [a, b], rail, G); map.walls.line(a, b, null, y - 1.5, g + 1.4);
+      }
+    }
+    // The face where solid ground ends and the bridge springs free.
+    for (const [, s] of t.solid) if (s < t.len - 1) { const l = this.across(t, s); if (l) { side_(side, l[0], l[1], () => WATER - 1, (x, z) => map.stripY(t, x, z) - .5, c); map.walls.line(l[0], l[1], null, -4, map.stripY(t, ...l[0]) - .5); } }
+  }
+  /** From one side of the strip to the other, s metres along. */
+  across(t, s) {
+    const p = along(t, s), nx = -Math.sin(p.dir), nz = Math.cos(p.dir); let lo, hi;
+    for (let o = -45; o <= 45; o += .25) if (this.inside(t, p.x + nx * o, p.z + nz * o)) { lo ??= o; hi = o; }
+    return lo === undefined ? null : Object.assign([[p.x + nx * lo, p.z + nz * lo], [p.x + nx * hi, p.z + nz * hi]], { p, nx, nz, lo, hi });
+  }
+  /** A model turned to lie along the strip. */
+  put(g, x, y, z, dir) { this.solid.push(g.rotateY(-dir).translate(x, y, z)); }
+
+  /** Steel arches between granite piers, with the salt and pepper towers on the two in the middle. */
+  longfellow(t) {
+    const wet = []; for (let s = 0; s < t.len; s += 2) { const p = along(t, s); if (this.wet(p.x, p.z)) wet.push(s); }
+    const a = Math.max(wet[0], t.solid[0][1] + 48), b = wet[wet.length - 1], m0 = beside(t, 851, 99).s, m1 = beside(t, 924, 107).s, at = [];
+    // The two middle piers stand where they do; five spans fall away on either side, each a little shorter than the last.
+    const share = [31, 35, 40, 45, 51], sum = share.reduce((x, y) => x + y); let q = a; for (const w of share) { at.push(q); q += w / sum * (m0 - a); } at.push(m0, m1); q = m1; for (const w of [...share].reverse()) at.push(q += w / sum * (b - m1));
+    const steel = new THREE.Color(STEEL), H = s => { const p = along(t, s); return this.map.stripY(t, p.x, p.z); };
+    at.forEach((s, i) => {
+      const e = this.across(t, s); if (!e) return; const { p, nx, nz, lo, hi } = e, main = i === 5 || i === 6, thick = main ? 7.5 : 4, h = H(s), mid = (lo + hi) / 2, w = hi - lo, cx = p.x + nx * mid, cz = p.z + nz * mid;
+      this.put(merge([box(thick, h - .9 - WATER + 1, w + .6, 0, (h - .9 + WATER - 1) / 2, 0, STONE), box(thick + 1, 3.2, w + 2, 0, WATER + .4, 0, 0x8f897c), ...[-1, 1].map(k => tube([0, WATER - 1, k * (w / 2 + .3)], [0, h - 1.4, k * (w / 2 + .3)], thick / 2, STONE, thick / 2 - .25, 14))]), cx, 0, cz, p.dir);
+      if (main) for (const k of [-1, 1]) { const o = k > 0 ? hi + 3 : lo - 3; this.put(tower(h), p.x + nx * o, 0, p.z + nz * o, p.dir); }
+    });
+    for (let i = 1; i < at.length; i++) {
+      const s0 = at[i - 1] + (i === 6 || i === 7 ? 3.7 : 2), s1 = at[i] - (i === 5 || i === 6 ? 3.7 : 2), n = Math.max(8, Math.round((s1 - s0) / 3)), base = WATER + 1.7, crown = Math.min(H(s0), H(s1)) - 1.9, rib = k => base + (crown - base) * (1 - (2 * k - 1) ** 2);
+      const e = this.across(t, (s0 + s1) / 2); if (!e) continue;
+      for (let r = 0; r < 7; r++) {
+        const o = e.lo + .35 + (e.hi - e.lo - .7) * r / 6, P = k => { const q = along(t, s0 + (s1 - s0) * k); return [q.x - Math.sin(q.dir) * o, q.z + Math.cos(q.dir) * o]; };
+        for (let k = 0; k < n; k++) {
+          const u = k / n, v = (k + 1) / n, A = P(u), B = P(v), ya = rib(u), yb = rib(v), edge = r === 0 || r === 6;
+          for (const w of [-.18, .18]) { const nx = -(B[1] - A[1]), nz = B[0] - A[0], l = Math.hypot(nx, nz); slab(this.side, [A[0] + nx / l * w, A[1] + nz / l * w], [B[0] + nx / l * w, B[1] + nz / l * w], ya, ya + .75, yb, yb + .75, steel); }
+          slab2(this.side, A, B, ya, yb, .3, steel); if (k && edge) this.solid.push(tube([A[0], ya + .5, A[1]], [A[0], H(s0 + (s1 - s0) * u) - .8, A[1]], .13, STEEL, .13, 6));
+        }
+      }
+    }
+  }
+  girders(t) {
+    for (let s = (t.solid[0]?.[1] ?? 0) + 24; s < t.len; s += 27) {
+      const e = this.across(t, s); if (!e || Math.abs(e.p.z) > 990 && this.map.box[3] < e.p.z) continue; const { p, nx, nz, lo, hi } = e, h = this.map.stripY(t, p.x, p.z), w = hi - lo - 1.6, mid = (lo + hi) / 2, x = p.x + nx * mid, z = p.z + nz * mid, wet = this.wet(x, z), foot = wet ? WATER - 1 : -.5;
+      if (wet) { this.put(merge([box(1.8, h - 1.7 - foot, w, 0, (h - 1.7 + foot) / 2, 0, STONE), box(2.6, 1.2, w + 1.6, 0, WATER + .1, 0, 0x8f897c)]), x, 0, z, p.dir); continue; }
+      const posts = []; for (let o = lo + 2; o <= hi - 1.9; o += (hi - lo - 4) / 3) posts.push(o); if (posts.some(o => this.map.paved(p.x + nx * o, p.z + nz * o))) continue;
+      this.put(box(1.4, 1, w, 0, h - 2.1, 0, CONCRETE), x, 0, z, p.dir); for (const o of posts) this.post(p.x + nx * o, p.z + nz * o, foot, h - 2.4, .5);
+    }
+  }
+  columns(t) {
+    const foot = t.look === 'foot', gap = foot ? 13 : 17;
+    for (let s = (t.solid[0]?.[1] ?? 0) + 6; s < t.len - 4; s += gap) {
+      const e = this.across(t, s); if (!e) continue; const { p, nx, nz, lo, hi } = e, mid = (lo + hi) / 2, x = p.x + nx * mid, z = p.z + nz * mid, h = this.map.stripY(t, x, z), g = this.wet(x, z) ? WATER - 1 : this.map.rise(x, z) - .3; if (h - g < 3) continue;
+      const posts = foot ? [mid] : [lo + 1.4, hi - 1.4]; if (posts.some(o => this.map.paved(p.x + nx * o, p.z + nz * o) || this.map.walls.near(p.x + nx * o, p.z + nz * o, .8).some(w => w.y1 < 90 && w.y0 < 1 && w.y1 > 1))) continue;
+      this.put(foot ? box(.5, .4, 2.6, 0, h - .65, 0, 0xb9bcbc) : box(1.5, .9, hi - lo - .8, 0, h - 1.35, 0, CONCRETE), x, 0, z, p.dir); for (const o of posts) this.post(p.x + nx * o, p.z + nz * o, g, h - (foot ? .8 : 1.7), foot ? .28 : .62, foot ? 0xb9bcbc : CONCRETE);
+    }
+  }
+  post(x, z, y0, y1, r, c = CONCRETE) { this.solid.push(tube([x, y0, z], [x, y1, z], r, c, r, 12)); this.posts.push({ x, z, y: 0, r }); }
+
+  // ---------------------------------------------------------------- trains
+  railY(x, z) { const t = this.map.strip(x, z); return t && (t.shut || t.look === 'longfellow') ? this.map.stripY(t, x, z) : null; }
+  trains(lines, hex, count, long, speed) {
+    const stripe = new THREE.Color(hex).getHex(), g = merge([box(long, 2.6, 2.7, 0, 2.1, 0, hex === 0xa8242c ? 0xb9bcbe : 0xd7dad8), box(long + .04, .55, 2.74, 0, 1.15, 0, stripe), box(long + .02, .22, 2.73, 0, 3.05, 0, stripe), box(long - 1, .85, 2.75, 0, 2.3, 0, 0x14181b), ...[-.33, 0, .33].map(k => box(1.5, 2.05, 2.77, k * long, 1.95, 0, 0xc9cccd)), box(long + .06, 1, 2.1, 0, 2.3, 0, 0x14181b), box(long - 2, .5, 2.1, 0, .55, 0, 0x26282a)]);
+    const steel = new THREE.Color(0x8a8580);
+    lines.forEach((pts, i) => {
+      const l = measure(pts), f = []; for (let s = 0; s <= l.len; s += 5) { const p = along(l, s), y = this.railY(p.x, p.z); f.push(y === null ? null : [p, y]); }
+      for (const o of [-.75, .75]) for (let k = 1; k < f.length; k++) { if (!f[k] || !f[k - 1]) continue; const q = ([p]) => [p.x - Math.sin(p.dir) * o, p.z + Math.cos(p.dir) * o]; slab2(this.rail, q(f[k - 1]), q(f[k]), f[k - 1][1] + .16, f[k][1] + .16, .05, steel); }
+      const cars = Array.from({ length: count }, () => { const m = new THREE.Mesh(g, this.plain); m.rotation.order = 'YZX'; m.castShadow = true; this.group.add(m); return m; }); this.runs.push({ l, cars, long: long + .6, speed, t: 20 + i * 45, back: i % 2 });
+    });
+  }
+  update(dt) {
+    for (const r of this.runs) {
+      r.t += dt; const round = r.l.len / r.speed + 45, s = r.t % round * r.speed - 40;
+      r.cars.forEach((m, i) => {
+        const a = s - i * r.long, k = r.back ? r.l.len - a : a, h = r.long * .36; m.visible = false; if (k < h + 24 || k > r.l.len - h - 1) return;
+        const p = along(r.l, k - h), q = along(r.l, k + h), y0 = this.railY(p.x, p.z), y1 = this.railY(q.x, q.z); if (y0 === null || y1 === null) return;
+        m.visible = true; m.position.set((p.x + q.x) / 2, (y0 + y1) / 2 + .12, (p.z + q.z) / 2); m.rotation.y = -Math.atan2(q.z - p.z, q.x - p.x); m.rotation.z = Math.atan2(y1 - y0, 2 * h);
+      });
+    }
+  }
+  /** Platforms on both sides of the tracks under a glass roof. */
+  station(pts, x0, x1, glass) {
+    const l = measure(pts), t = this.map.strips.filter(q => q.shut && q.look === 'viaduct'), g = new Heap(), pane = new THREE.Color(glass), xs = []; for (let s = 0; s < l.len; s += 6) { const p = along(l, s); if (p.x >= x0 && p.x <= x1) xs.push(p); }
+    for (let i = 0; i < xs.length; i++) {
+      const p = xs[i], own = t.find(q => this.inside(q, p.x, p.z)); if (!own) continue; const e = this.across(own, beside(own, p.x, p.z).s), y = this.map.stripY(own, p.x, p.z); if (!e) continue; const nx = -Math.sin(p.dir), nz = Math.cos(p.dir);
+      for (const [o, k] of [[e.lo - 1.7, -1], [e.hi + 1.7, 1]]) {
+        const X = e.p.x + e.nx * o, Z = e.p.z + e.nz * o; this.put(merge([box(6.2, .5, 3.6, 0, .85, 0, 0xa5a29b), box(6.2, .06, .5, 0, 1.12, -k * 1.5, 0xd1a93a), box(.16, 3.4, .16, 0, 2.8, k * 1.4, 0x55606a), box(6.2, .14, .14, 0, 4.5, k * 1.4, 0x55606a)]), X, y, Z, p.dir);
+        if (i % 3 === 1 && !this.map.paved(X, Z)) this.post(X, Z, -.3, y + .6, .4);
+      }
+      this.put(box(6.2, .12, e.hi - e.lo + 8, 0, 5.4, 0, 0x7f8c92), e.p.x + e.nx * (e.lo + e.hi) / 2, y, e.p.z + e.nz * (e.lo + e.hi) / 2, p.dir);
+      if (i) { const q = xs[i - 1]; for (const o of [e.lo - 3.5, e.hi + 3.5]) slab(g, [q.x + nx * o, q.z + nz * o], [p.x + nx * o, p.z + nz * o], y + 1, y + 5.4, y + 1, y + 5.4, pane); }
+    }
+    const m = g.mesh(new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: .06, transparent: true, opacity: .38, side: THREE.DoubleSide })); this.group.add(m);
+  }
+}
+
+const within = (r, x, z) => { let c = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) if ((r[i][1] > z) !== (r[j][1] > z) && x < (r[j][0] - r[i][0]) * (z - r[i][1]) / (r[j][1] - r[i][1]) + r[i][0]) c = !c; return c; };
+const pairs = l => l.slice(1).map((p, i) => [l[i], p]);
+/** An upright wall between two heights that change along it. */
+function side_(heap, a, b, lo, hi, c) { slab(heap, a, b, lo(...a), hi(...a), lo(...b), hi(...b), c); }
+function slab(heap, a, b, a0, a1, b0, b1, c) {
+  const d = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = (b[1] - a[1]) / d, nz = -(b[0] - a[0]) / d;
+  heap.quad(heap.v(b[0], b0, b[1], nx, 0, nz, c), heap.v(a[0], a0, a[1], nx, 0, nz, c), heap.v(a[0], a1, a[1], nx, 0, nz, c), heap.v(b[0], b1, b[1], nx, 0, nz, c));
+}
+/** A flat band from a to b, w to either side. */
+function slab2(heap, a, b, ya, yb, w, c) {
+  const d = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = -(b[1] - a[1]) / d * w, nz = (b[0] - a[0]) / d * w;
+  heap.quad(heap.v(a[0] - nx, ya, a[1] - nz, 0, 1, 0, c), heap.v(a[0] + nx, ya, a[1] + nz, 0, 1, 0, c), heap.v(b[0] + nx, yb, b[1] + nz, 0, 1, 0, c), heap.v(b[0] - nx, yb, b[1] - nz, 0, 1, 0, c));
+}
+function tower(h) {
+  const s = STONE, y = v => h + v;
+  return merge([tube([0, WATER - 1, 0], [0, y(1.2), 0], 3.4, s, 2.8, 22), tube([0, y(1.2), 0], [0, y(1.8), 0], 3.2, 0xb4ad9f, 3.2, 22), tube([0, y(1.8), 0], [0, y(7.6), 0], 2.4, s, 2.25, 22), tube([0, y(7.6), 0], [0, y(8.2), 0], 2.75, 0xb4ad9f, 2.75, 22), ball(2.35, 0, y(8.1), 0, 0x8d8678, 1, .85, 1, 24), tube([0, y(9.8), 0], [0, y(11.6), 0], .35, s, .05, 8),
+    ...[0, 1, 2, 3, 4, 5, 6, 7].flatMap(i => [box(.62, 2.7, .3, 0, y(4.9), 2.22, 0x23292c).rotateY(i * Math.PI / 4), box(.9, .22, .5, 0, y(6.45), 2.2, 0xb4ad9f).rotateY(i * Math.PI / 4)])]);
+}
