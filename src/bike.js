@@ -1,7 +1,8 @@
 // The bike: how it rides, how it looks, and where the eyes are.
 import * as THREE from 'three';
 import { foot } from './map.js';
-import { bikeFrame, wheel, bars, hands, rider, merge, tube, box } from './shapes.js';
+import { bikeFrame, wheel, bars, hands } from './shapes.js';
+import { player } from './people.js';
 
 export class Bike {
   constructor(map, scene) {
@@ -12,9 +13,8 @@ export class Bike {
     this.tilt.add(mesh(bikeFrame()));
     this.back = mesh(wheel()); this.back.position.set(-.55, .34, 0); this.tilt.add(this.back);
     this.fork = new THREE.Group(); this.fork.position.set(.42, 1.0, 0); this.tilt.add(this.fork);
-    this.front = mesh(wheel()); this.front.position.set(.16, -.66, 0); this.fork.add(this.front, mesh(bars()), mesh(hands(), soft));
-    this.body = mesh(rider(), soft); this.tilt.add(this.body);
-    this.legs = [-1, 1].map(s => { const t = mesh(tube([0, 0, 0], [0, -.46, 0], .08, 0x2b3647, .06), soft), c = mesh(merge([tube([0, 0, 0], [0, -.44, 0], .058, 0x2b3647, .042), box(.25, .07, .09, .06, -.46, 0, 0xe4e1da)]), soft); this.tilt.add(t, c); return { s, t, c }; });
+    this.front = mesh(wheel()); this.front.position.set(.16, -.66, 0); this.fork.add(this.front, mesh(bars()), this.hands = mesh(hands(), soft));
+    [this.legs, this.body] = player(); this.tilt.add(this.legs, this.body);
     this.lamp = new THREE.SpotLight(0xfff1d6, 0, 34, .42, .7, 1.4); this.lamp.position.set(.5, .85, 0); this.lamp.target.position.set(9, -.6, 0); this.group.add(this.lamp, this.lamp.target);
     // The little screen between the bars.
     const c = document.createElement('canvas'); c.width = 256; c.height = 176; this.g = c.getContext('2d'); this.pic = new THREE.CanvasTexture(c); this.pic.colorSpace = THREE.SRGBColorSpace; this.pic.anisotropy = 8;
@@ -64,11 +64,8 @@ export class Bike {
   pose(t, night = 0) {
     this.lamp.intensity = night * 120;
     const { group, tilt } = this; group.position.set(this.at.x, this.y, this.at.z); group.rotation.y = -this.dir; group.rotation.z = this.slope; tilt.rotation.x = this.lean; tilt.rotation.z = this.air ? Math.max(-.12, Math.min(.16, this.vy * .05)) : 0;
-    this.fork.rotation.y = -this.steer * .5 / (1 + Math.abs(this.v) * .22); this.front.rotation.z = this.back.rotation.z = this.spin; this.body.visible = this.behind;
-    for (const { s, t: th, c } of this.legs) {
-      const a = this.crank + (s > 0 ? Math.PI : 0), px = -.05 + Math.cos(a) * .17, py = .34 + Math.sin(a) * .17 + .06, hx = -.24, hy = 1.0, dx = px - hx, dy = py - hy, d = Math.min(.88, Math.hypot(dx, dy)), base = Math.atan2(dy, dx), k = Math.acos(Math.min(1, (d * d + .46 * .46 - .44 * .44) / (2 * d * .46))), q = base + k, kx = hx + Math.cos(q) * .46, ky = hy + Math.sin(q) * .46;
-      th.position.set(hx, hy, s * .1); th.rotation.z = q + Math.PI / 2; c.position.set(kx, ky, s * .1); c.rotation.z = Math.atan2(py - ky, px - kx) + Math.PI / 2;
-    }
+    this.fork.rotation.y = -this.steer * .5 / (1 + Math.abs(this.v) * .22); this.front.rotation.z = this.back.rotation.z = this.spin; this.body.visible = this.behind; this.hands.visible = !this.behind;
+    for (const m of [this.legs, this.body]) { m.geometry.attributes.gait.setXY(0, this.crank, this.fork.rotation.y); m.geometry.attributes.gait.needsUpdate = true; }
     const mph = Math.round(Math.abs(this.v) * 2.237);
     if (mph !== this.shown) { this.shown = mph; const g = this.g; g.fillStyle = '#07090b'; g.fillRect(0, 0, 256, 176); g.fillStyle = '#f1f5f2'; g.textAlign = 'right'; g.font = '700 118px system-ui, sans-serif'; g.fillText(mph, 160, 122); g.textAlign = 'left'; g.font = '600 34px system-ui, sans-serif'; g.fillText('mph', 172, 122); for (let i = 0; i < 12; i++) { g.fillStyle = i < mph / 2.2 ? '#7fe0a8' : '#2b3136'; g.fillRect(20 + i * 18.5, 144, 14, 12); } this.pic.needsUpdate = true; }
   }

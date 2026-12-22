@@ -57,9 +57,14 @@ export function hands() {
   }
   return merge(out);
 }
-export function rider() {
-  const coat = 0x35404a, jeans = 0x2b3647;
-  return merge([tube([-.27, 1.02, 0], [-.05, 1.46, 0], .15, coat, .18, 14), ball(.18, -.04, 1.46, 0, coat, .9, .7, 1.15), ball(.105, .04, 1.72, 0, 0xb98a6c, 1, 1.15, .92), ball(.13, .03, 1.77, 0, 0xd8dad6, 1.15, .75, .95), ball(.15, -.25, 1.02, 0, jeans, 1, .8, 1.15)]);
+/** An ordinary bicycle without its wheels, its frame white to be tinted; from afar, a few sticks with them. */
+export function cycle(far = false) {
+  const w = 0xffffff, k = 0x1a1b1d, n = far ? 4 : 10, t = (a, b, r, c = w) => tube(a, b, r, c, r, n), out = [
+    t([-.05, .34, 0], [.43, .76, 0], .021), t([-.05, .34, 0], [-.2, .84, 0], .018), t([-.18, .78, 0], [.4, .9, 0], .017), t([.39, .96, 0], [.445, .72, 0], .022), ...[-1, 1].flatMap(s => [t([-.05, .34, s * .02], [-.55, .34, s * .055], .01), t([-.18, .76, s * .015], [-.55, .34, s * .055], .009), t([.445, .72, s * .035], [.58, .34, s * .055], .012)]),
+    t([-.2, .84, 0], [-.245, .99, 0], .013, k), t([.39, .94, 0], [.35, 1.12, 0], .014, k), ...[-1, 1].map(s => t([.35, 1.12, 0], [.3, 1.14, s * .2], .012, k)), ...[-1, 1].map(s => t([.3, 1.14, s * .2], [.25, 1.137, s * .36], .016, k)), ball(.12, -.27, 1.01, 0, k, 1.15, .3, .62, far ? 6 : 12)];
+  if (far) for (const x of [.58, -.55]) out.push(tint(new THREE.TorusGeometry(.32, .02, 3, 14).translate(x, .34, 0), k));
+  else out.push(tube([-.05, .34, .045], [-.05, .34, .052], .085, 0x3a3c3f, .085, 20), tube([-.55, .34, .045], [-.55, .34, .052], .035, 0x3a3c3f, .035, 12), t([-.05, .425, .048], [-.55, .375, .048], .005, 0x333333), t([-.05, .255, .048], [-.55, .305, .048], .005, 0x333333));
+  return merge(out);
 }
 
 export function tree(cards, seed) {

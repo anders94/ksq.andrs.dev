@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { WALK, WATER, along, beside, measure } from './map.js';
 import { GROUND, Heap, fence, finer, flat, tess, wall } from './city.js';
 import { box, merge, tube, ball } from './shapes.js';
+import { LINES, board, carriage, trainPaint } from './trains.js';
 
 const STONE = 0xa9a294, STEEL = 0x5d6a63, CONCRETE = 0x9a978f, DARK = 0x33393b;
 
@@ -14,7 +15,7 @@ export class Bridges {
     for (const t of map.strips) { this.surface(t); this.sides(t); this[{ longfellow: 'longfellow', girder: 'girders', viaduct: 'columns', foot: 'columns' }[t.look]]?.(t); }
     const top = this.top.mesh(groundMat), rough = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .9, side: THREE.DoubleSide }), side = this.side.mesh(rough), rail = this.rail.mesh(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .55, metalness: .4, side: THREE.DoubleSide }));
     this.plain = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .75, metalness: .05 });
-    this.runs = []; this.trains(map.red, 0xa8242c, 4, 20, 13); this.trains(map.green, 0x2f7a4b, 2, 22, 9);
+    this.runs = []; this.trains(map.red, 'red'); this.trains(map.green, 'green');
     this.station(map.red[0], 1238, 1322, 0x9fb4b8); if (map.green[0]) this.station(map.green[0], 782, 868, 0x9fb4b8);
     const body = new THREE.Mesh(merge(this.solid), this.plain);
     for (const m of [top, side, rail, body]) { m.castShadow = m.receiveShadow = true; m.matrixAutoUpdate = false; this.group.add(m); }
@@ -116,13 +117,13 @@ export class Bridges {
 
   // ---------------------------------------------------------------- trains
   railY(x, z) { const t = this.map.strip(x, z); return t && (t.shut || t.look === 'longfellow') ? this.map.stripY(t, x, z) : null; }
-  trains(lines, hex, count, long, speed) {
-    const stripe = new THREE.Color(hex).getHex(), g = merge([box(long, 2.6, 2.7, 0, 2.1, 0, hex === 0xa8242c ? 0xb9bcbe : 0xd7dad8), box(long + .04, .55, 2.74, 0, 1.15, 0, stripe), box(long + .02, .22, 2.73, 0, 3.05, 0, stripe), box(long - 1, .85, 2.75, 0, 2.3, 0, 0x14181b), ...[-.33, 0, .33].map(k => box(1.5, 2.05, 2.77, k * long, 1.95, 0, 0xc9cccd)), box(long + .06, 1, 2.1, 0, 2.3, 0, 0x14181b), box(long - 2, .5, 2.1, 0, .55, 0, 0x26282a)]);
+  trains(lines, name) {
+    const { long, count, speed } = LINES[name], cab = carriage(name, true), plain = carriage(name, false), paints = [trainPaint(name, 1, true), trainPaint(name, 0, false), trainPaint(name, -1, true)];
     const steel = new THREE.Color(0x8a8580);
     lines.forEach((pts, i) => {
       const l = measure(pts), f = []; for (let s = 0; s <= l.len; s += 5) { const p = along(l, s), y = this.railY(p.x, p.z); f.push(y === null ? null : [p, y]); }
       for (const o of [-.75, .75]) for (let k = 1; k < f.length; k++) { if (!f[k] || !f[k - 1]) continue; const q = ([p]) => [p.x - Math.sin(p.dir) * o, p.z + Math.cos(p.dir) * o]; slab2(this.rail, q(f[k - 1]), q(f[k]), f[k - 1][1] + .16, f[k][1] + .16, .05, steel); }
-      const cars = Array.from({ length: count }, () => { const m = new THREE.Mesh(g, this.plain); m.rotation.order = 'YZX'; m.castShadow = true; this.group.add(m); return m; }); this.runs.push({ l, cars, long: long + .6, speed, t: 20 + i * 45, back: i % 2 });
+      const cars = Array.from({ length: count }, (_, k) => { const end = k === 0 ? 0 : k === count - 1 ? 2 : 1, m = new THREE.Mesh(end === 1 ? plain : cab, paints[end]); m.rotation.order = 'YZX'; m.castShadow = m.receiveShadow = true; m.userData.turned = (i % 2 === 1) !== (end === 2); if (!end) { const [a, b] = [pts[0], pts.at(-1)]; m.add(board(name, (b[0] < a[0]) !== (i % 2 === 1))); } this.group.add(m); return m; }); this.runs.push({ l, cars, long: long + .6, speed, t: 20 + i * 45, back: i % 2 });
     });
   }
   update(dt) {
@@ -131,7 +132,7 @@ export class Bridges {
       r.cars.forEach((m, i) => {
         const a = s - i * r.long, k = r.back ? r.l.len - a : a, h = r.long * .36; m.visible = false; if (k < h + 24 || k > r.l.len - h - 1) return;
         const p = along(r.l, k - h), q = along(r.l, k + h), y0 = this.railY(p.x, p.z), y1 = this.railY(q.x, q.z); if (y0 === null || y1 === null) return;
-        m.visible = true; m.position.set((p.x + q.x) / 2, (y0 + y1) / 2 + .12, (p.z + q.z) / 2); m.rotation.y = -Math.atan2(q.z - p.z, q.x - p.x); m.rotation.z = Math.atan2(y1 - y0, 2 * h);
+        m.visible = true; m.position.set((p.x + q.x) / 2, (y0 + y1) / 2 + .12, (p.z + q.z) / 2); const w = m.userData.turned; m.rotation.y = -Math.atan2(q.z - p.z, q.x - p.x) + (w ? Math.PI : 0); m.rotation.z = Math.atan2(y1 - y0, 2 * h) * (w ? -1 : 1);
       });
     }
   }

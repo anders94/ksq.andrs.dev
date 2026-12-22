@@ -20,7 +20,7 @@ async function begin() {
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(62, 1, .06, 9000), map = await loadMap(); await breath();
   surfaces(map); await breath(); const sky = new Sky(renderer, scene), mirror = new Mirror(renderer, scene, touch ? 128 : 256); const land_ = ground(map), haze = () => land_.userData.haze.color.copy(scene.fog.color); haze(); scene.add(land_, water(map), paint(map)); const bridges = new Bridges(map, scene, land_.userData.mat); await breath();
   const town = buildings(map); scene.add(town, landmarks(map, town.userData.mat)); await breath();
-  const street = new Street(map, scene), traffic = new Traffic(map, street, scene, touch ? 34 : 64, touch ? 70 : 140), bike = new Bike(map, scene), sound = new Sound(); const shops = new Shops(map, scene, town.userData.mat, street); street.posts = [...bridges.posts, ...shops.posts];
+  const street = new Street(map, scene), traffic = new Traffic(map, street, scene, touch ? 34 : 64, touch ? 70 : 140, touch ? 14 : 28), bike = new Bike(map, scene), sound = new Sound(); const shops = new Shops(map, scene, town.userData.mat, street); street.posts = [...bridges.posts, ...shops.posts];
 
   // ---------------------------------------------------------------- state
   let mode = 'map', t = 0, fly = null, name = '', toastTimer; const keys = new Set(), eye = { x: 60, z: 140, far: 1250, turn: -.35, tip: .82 }, been = new Set(JSON.parse(localStorage.getItem('been') ?? '[]')), hold = { on: false, x: 0, y: 0 }, stick = { go: 0, turn: 0 };
@@ -36,7 +36,7 @@ async function begin() {
   const pose = () => ({ p: camera.position.clone(), q: camera.quaternion.clone() });
   function land(x, z, dir, place) {
     name = '';    sound.start(); bike.put(x, z, dir, map.nearest(x, z, 30)?.edge.up); clearSpot(); overlook(); const a = pose(); bike.see(camera, 0); const b = pose(); show('fly'); canvas.focus();
-    street.update(bike.at, t, 0, true); traffic.cars.forEach(c => c.live = false); traffic.people.forEach(p => p.live = false); traffic.update({ x: bike.at.x, y: bike.y, z: bike.at.z, flying: true }, 0, true);
+    street.update(bike.at, t, 0, true); traffic.cars.forEach(c => c.live = false); traffic.people.forEach(p => p.live = false); traffic.riders.list.forEach(c => c.live = false); traffic.update({ x: bike.at.x, y: bike.y, z: bike.at.z, flying: true }, 0, true);
     fly = { a, b, t: 0, len: still ? .01 : 2.6, then: () => { show('ride'); if (place) arrive(place); toast(`${place ? `${place.name}\n${place.note}\n\n` : ''}${touch ? 'Hold anywhere to pedal, slide to steer' : 'W or ↑ to pedal, A D or ← → to steer, S or ↓ to brake, Shift to go faster'}`, 6000); } };
   }
   // Never start inside a parked car or a wall.
@@ -100,6 +100,7 @@ async function begin() {
       if (hold.on && hold.touch) { const f = [...fingers.values()][0]; if (f) { turn = Math.max(-1, Math.min(1, (f[0] - hold.x) / 90)); go = f[1] - hold.y > 70 ? -1 : 1; fast = hold.y - f[1] > 90; } }
       const pad = navigator.getGamepads?.().find(p => p?.connected); if (pad) { const x = pad.axes[0]; if (Math.abs(x) > .15) turn = x; go = pad.buttons[7]?.value > .1 ? pad.buttons[7].value : pad.buttons[6]?.value > .1 ? -1 : go; }
       const solids = street.solids(me.x, me.z, bike.y); for (const c of traffic.near) for (const o of [-1.35, 0, 1.35]) solids.push({ x: c.x + Math.cos(c.dir) * o, z: c.z + Math.sin(c.dir) * o, r: .92 });
+      for (const c of traffic.riders.near) for (const o of [-.4, .4]) solids.push({ x: c.x + Math.cos(c.dir) * o, z: c.z + Math.sin(c.dir) * o, r: .3 });
       const v0 = bike.v, what = bike.ride(dt, go, turn, fast, solids); if (what === 'land') sound.hit(180, .5, .12); else if (what === 'hit' && v0 > 3 && bike.v < v0 * .9) sound.hit(120, .5, .15);
       if (!fingers.size && Math.abs(bike.v) > 1) { bike.lookX *= Math.exp(-dt * 2); bike.lookY *= Math.exp(-dt * 2); }
       sound.ride(bike.v, go <= 0, sky.i === 2);
