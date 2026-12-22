@@ -273,10 +273,10 @@ export function buildings(map) {
     top.set(b.t ?? [0x6d6b67, 0x8b8a86, 0xb1b0ab, 0x55534f][Math.floor(rand() * 4)]);
     if (b.f) { modelled(heap, b, col, top); continue; }
     const dome = b.o ? b.o[0] : 0, high = Math.max(b.l + .4, b.h - dome), lift = b.l > .5 ? 1 : 0;
-    const floors = Math.max(1, Math.round((high - b.l) / FLOOR[b.s])), fh = (high - b.l) / floors;
+    const floors = b.j ?? Math.max(1, Math.round((high - b.l) / FLOOR[b.s])), fh = (high - b.l) / floors;
     for (const r of b.r) for (let i = 0; i < r.length; i++) {
       const [ax, az] = r[i], [bx, bz] = r[(i + 1) % r.length], d = Math.hypot(bx - ax, bz - az); if (d < .05) continue;
-      const nx = (bz - az) / d, nz = -(bx - ax) / d, n = d < 1.3 ? 0 : Math.max(1, Math.round(d / BAY[b.s])), bw = n ? d / n : 0, look = [b.s, b.k, lift];
+      const nx = (bz - az) / d, nz = -(bx - ax) / d, n = d < 1.3 ? 0 : Math.max(1, Math.round(d / (b.w ?? BAY[b.s]))), bw = n ? d / n : 0, look = [b.s, b.k, lift];
       heap.quad(heap.v(bx, b.l, bz, nx, 0, nz, col, [n, 0, bw, fh], look), heap.v(ax, b.l, az, nx, 0, nz, col, [0, 0, bw, fh], look),
         heap.v(ax, high, az, nx, 0, nz, col, [0, floors, bw, fh], look), heap.v(bx, high, bz, nx, 0, nz, col, [n, floors, bw, fh], look));
     }
@@ -308,7 +308,7 @@ export function buildings(map) {
 
 /** A building from the city's survey: real faces, on which bays and floors are laid out. */
 function modelled(heap, b, col, top) {
-  const floors = Math.max(1, Math.round(b.h / FLOOR[b.s])), fh = b.h / floors, plant = new THREE.Color(0x9a9c9c), dark = top.clone().multiplyScalar(.8), lift = b.l > .5 ? 1 : 0;
+  const floors = b.j ?? Math.max(1, Math.round(b.h / FLOOR[b.s])), fh = b.h / floors, plant = new THREE.Color(0x9a9c9c), dark = top.clone().multiplyScalar(.8), lift = b.l > .5 ? 1 : 0;
   const put = (ring, holes, n, c, cell, look) => { // flat on its own plane
     const tall = Math.abs(n.y) < .5, u = new THREE.Vector3(-n.z, 0, n.x).normalize(), on = p => tall ? new THREE.Vector2(p[0] * u.x + p[2] * u.z, p[1]) : new THREE.Vector2(p[0], p[2]);
     const all = [ring, ...holes].flat(), at = heap.count; let tri; try { tri = THREE.ShapeUtils.triangulateShape(ring.map(on), holes.map(h => h.map(on))); } catch { return; }
@@ -321,7 +321,7 @@ function modelled(heap, b, col, top) {
     const n = new THREE.Vector3(); ring.forEach((p, i) => { const q = ring[(i + 1) % ring.length]; n.x += (p[1] - q[1]) * (p[2] + q[2]); n.y += (p[2] - q[2]) * (p[0] + q[0]); n.z += (p[0] - q[0]) * (p[1] + q[1]); }); if (n.lengthSq() < 1e-6) continue; n.normalize();
     if (!isWall) { put(ring, holes, n, n.y < 0 ? col : ring[0][1] > b.h + 1 ? dark : top, () => [0, 0, 0, 1], [-1, 0, 0]); continue; }
     const ux = -n.z, uz = n.x, us = ring.map(p => p[0] * ux + p[2] * uz), u0 = Math.min(...us), wide = Math.max(...us) - u0, y0 = Math.min(...ring.map(p => p[1])), y1 = Math.max(...ring.map(p => p[1])); if (wide < .02 || y1 - y0 < .02) continue;
-    const bays = Math.max(1, Math.round(wide / BAY[b.s])), bw = wide / bays, cell = p => [(p[0] * ux + p[2] * uz - u0) / bw, p[1] / fh, bw, fh];
+    const bays = Math.max(1, Math.round(wide / (b.w ?? BAY[b.s]))), bw = wide / bays, cell = p => [(p[0] * ux + p[2] * uz - u0) / bw, p[1] / fh, bw, fh];
     // Machine rooms, parapets and slivers have no windows; nor do floors that the roof below or above would cut through.
     const machine = y0 > b.h - 2 && y1 - y0 < 7, lo = Math.ceil((y0 - .3) / fh) * fh, hi = Math.floor((y1 + .4) / fh) * fh, blank = [b.s === 3 || b.s === 5 ? 5 : b.s, b.k, 2];
     if (!machine && wide > 1.3 && !holes.length && hi - lo < fh * .9 && y1 - y0 > 3) { // too short for the building's own floors: it gets some that fit

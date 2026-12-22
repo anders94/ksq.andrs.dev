@@ -383,12 +383,16 @@ def called(n):
     if not n: return -1
     if n not in name_at: name_at[n] = len(names); names.append(n)
     return name_at[n]
+# What was seen in street photos goes before any guess.
+MATTER = ['wood', 'brick', 'stone', 'glass', 'concrete', 'metal']
+with open(os.path.join(ROOT, 'tools/looks.json')) as f: looks = [dict(l, p=Point(l['at']), used=0) for l in json.load(f)['buildings']]
 houses = []
 for b in kept:
     pieces = polys(b.g)
     for q in pieces:
         if q.area < 6 or not q.intersects(BOX): continue
         c = q.centroid; seed = int(abs(c.x * 7.3 + c.y * 13.7) * 10) % 9973
+        mine = [l for l in looks if q.contains(l['p'])]
         st, lo = style(b, seed), getattr(b, 'low', 0)
         row = {'r': rings(q), 'h': round(b.eave, 1), 's': st, 'd': seed}
         if not row['r']: continue
@@ -442,7 +446,12 @@ for b in kept:
             if q: row['q'] = q
             row.pop('g', None); row.pop('u', None)
             if b.made is not None and not b.t.get('building:material'): row['s'] = b.made
+        for l in mine:
+            l['used'] += 1; row['s'], row['c'], row['j'] = MATTER.index(l['of']), colour(l['colour']), l['floors']
+            if 'bay' in l: row['w'] = l['bay']
+            if 'high' in l and not hasattr(b, 'faces'): row['h'] = l['high']
         houses.append(row)
+say('looks', len(looks), 'of which not on just one building:', [l['at'] for l in looks if l['used'] != 1])
 solid = unary_union([b.g for b in kept if getattr(b, 'low', 0) < 2.5]); shapely.prepare(solid)
 
 # ---------------------------------------------------------------- the street graph

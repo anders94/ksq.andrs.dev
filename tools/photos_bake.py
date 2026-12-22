@@ -82,7 +82,7 @@ class Wall:
     """One wall, seen flat from every photo that shows some of it."""
     def __init__(self, town, w, photos, chosen=False):
         self.chosen = chosen; self.w = w; self.a, self.b, self.n = w['a'], w['b'], w['n']; self.l = math.dist(self.a, self.b); self.u = (self.b - self.a) / self.l; b = town.buildings[w['building']]
-        fh = b['h'] / max(1, round(b['h'] / FLOOR[b['s']])); self.first = fh
+        fh = b['h'] / (b.get('j') or max(1, round(b['h'] / FLOOR[b['s']]))); self.first = fh
         while self.first < 3.7 and self.first + fh <= w['h'] + .1: self.first += fh
         self.top = min(w['h'], 20); self.top = self.top if self.top == w['h'] or fh > 6 else math.floor(self.top / fh + .01) * fh; self.first = min(self.first, self.top); n = max(1, round(self.l / 8)); self.deep = [np.zeros(n), np.zeros(n)]; self.sure = 0  # by stretches, for the ground floor and above
         # Every three metres: how good each photo is for that stretch.
