@@ -38,6 +38,8 @@ to fly to are near the top and the end of `tools/build_map.py`.
 | `src/landmarks.js` | MIT buildings modelled by hand |
 | `src/street.js` | trees, lamps, signals, parked cars, docks |
 | `src/traffic.js` | moving cars and people |
+| `src/cars.js` | car bodies, wheels, paint and lamps |
+| `src/people.js` | people on foot and how they walk |
 | `src/bike.js` | riding, collisions, the view |
 | `src/sky.js`, `src/sound.js`, `src/shapes.js` | light, sound, models |
 | `src/main.js` | the overview, controls and main loop |

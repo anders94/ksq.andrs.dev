@@ -2,11 +2,11 @@
 import { blob } from './surface.js';
 import * as THREE from 'three';
 import { along, measure, rng } from './map.js';
-import { box, tube, merge, car, carLights, tree, leafPicture, bikeFrame, wheel, bars } from './shapes.js';
+import { box, tube, merge, tree, leafPicture, bikeFrame, wheel, bars } from './shapes.js';
 import { shared } from './sky.js';
+import { KINDS, PAINTS, carPaint, shell, wheels } from './cars.js';
 
 const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), P = new THREE.Vector3(), S = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), C = new THREE.Color();
-export const PAINTS = [0xd9dadb, 0x9b9fa3, 0x24272a, 0x3b3f44, 0x24364f, 0x6b1f1f, 0xc8c4ba, 0x31463d, 0x7f8a95, 0xf0f0ee];
 
 /** Many of one thing, of which only those near the player are drawn. */
 export class Near {
@@ -39,7 +39,7 @@ export class Near {
 export class Street {
   constructor(map, scene) {
     this.map = map; this.group = new THREE.Group(); scene.add(this.group);
-    const rand = rng(41), plain = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .7 }), shiny = this.shiny = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: .35, metalness: .15, clearcoat: .8, clearcoatRoughness: .08 });
+    const rand = rng(41), plain = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .7 });
     const glow = this.glow = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .4, emissive: 0xffffff, emissiveIntensity: .25 });
     glow.onBeforeCompile = s => { s.uniforms.uNight = shared.uNight; s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uNight;').replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance *= diffuseColor.rgb * (1. + uNight * 9.);'); };
 
@@ -58,12 +58,14 @@ export class Street {
     this.woods = new Near(trees, 4000, trees.length, [[rough.wood, bark], [rough.leaves, leaf, 0, 1]], 110);
 
     // Parked cars, with gaps.
-    const cars = [[], []];
+    const cars = KINDS.map(() => []);
     for (const { kind, line, up } of map.paint) if (kind === 4) {
       const l = measure(line);
-      for (let s = 3.4; s < l.len - 3; s += 6 + rand() * .6) { if (rand() < .3) continue; const p = along(l, s); cars[rand() < .5 ? 1 : 0].push({ x: p.x, z: p.z, y: map.base(p.x, p.z, up), dir: p.dir + (rand() - .5) * .03, c: PAINTS[Math.floor(rand() * PAINTS.length)], r: 1 }); }
+      for (let s = 3.4; s < l.len - 3; s += 6 + rand() * .6) { if (rand() < .3) continue; const p = along(l, s); const k = [1, 0, 1, 0, 2, 1, 0, 2, 1, 0, 1, 3][Math.floor(rand() * 12)]; cars[k].push({ x: p.x, z: p.z, y: map.base(p.x, p.z, up), dir: p.dir + (rand() - .5) * .03, c: k === 3 && rand() < .7 ? 0xeeeeec : PAINTS[Math.floor(rand() * PAINTS.length)], r: 1 }); }
     }
-    this.cars = cars.map((c, i) => new Near(c, 230, 160, [[car(i), shiny, 1, 1], [carLights(i), plain], blob(5.4, 2.7)]));
+    const alloy = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .5, metalness: .2 }), paints = KINDS.map((_, i) => carPaint(i, false));
+    this.cars = cars.map((c, i) => new Near(c, 65, 40, [[shell(i, true), paints[i], 1, 1], [wheels(i), alloy, 1], blob(5.4, 2.7)])); // those close by
+    this.further = cars.map((c, i) => new Near(c, 260, 110, [[shell(i, false), paints[i], 1, 1], blob(5.4, 2.7)], 65));
 
     // Lamps, on alternate sides.
     const lamps = [];
@@ -86,7 +88,7 @@ export class Street {
     this.docks = new Near(docks, 140, 200, [[merge([box(.32, .07, .74, 0, .035, 0, 0x54585b), box(.16, .78, .2, .05, .42, 0, 0x7d8488), box(.17, .1, .21, .05, .84, 0, 0x2e6fa3)]), plain, 1]]);
     const w = wheel(), whole = merge([bikeFrame(), w.clone().translate(.58, .34, 0), w.clone().translate(-.55, .34, 0), bars().translate(.42, 1, 0)]);
     this.spare = new Near(spare, 120, 140, [[whole, plain, 1]]);
-    this.near = [this.trees, this.woods, ...this.cars, this.lamps, this.docks, this.spare];
+    this.near = [this.trees, this.woods, ...this.cars, ...this.further, this.lamps, this.docks, this.spare];
     for (const n of this.near) this.group.add(...n.meshes);
 
     this.signals(plain); this.signs(); this.subway(plain);

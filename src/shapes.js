@@ -19,24 +19,6 @@ export function tube(a, b, r, c, r2 = r, n = 10) {
 export const bend = (pts, r, c, n = 24) => tint(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map(p => new THREE.Vector3(...p))), n, r, 10), c);
 export const ball = (r, x, y, z, c, sx = 1, sy = 1, sz = 1, n = 14) => tint(new THREE.SphereGeometry(r, n, Math.ceil(n * .7)).scale(sx, sy, sz).translate(x, y, z), c);
 
-function side(points, width, bevel, c) {
-  const s = new THREE.Shape(points.map(p => new THREE.Vector2(...p)));
-  return tint(new THREE.ExtrudeGeometry(s, { depth: width - bevel * 2, bevelEnabled: true, bevelSize: bevel, bevelThickness: bevel, bevelSegments: 2, steps: 1 }).translate(0, 0, -width / 2 + bevel), c);
-}
-export function car(suv) {
-  const h = suv ? 1.68 : 1.42, belt = suv ? 1.02 : .9, body = side([[-2.2, .34], [2.18, .32], [2.25, .6], [2.1, .78], [1.0, belt], [-1.85, belt + .02], [-2.24, belt - .12], [-2.28, .5]], 1.84, .07, 0xffffff);
-  const cabin = side(suv ? [[-2.1, belt], [1.0, belt], [.3, h - .05], [-1.85, h - .05]] : [[-1.75, belt], [1.0, belt], [.15, h - .05], [-1.05, h - .05]], 1.56, .05, 0x15191d);
-  const roof = side(suv ? [[-1.84, h - .07], [.3, h - .07], [.15, h], [-1.7, h]] : [[-1.06, h - .06], [.14, h - .06], [0, h], [-.9, h]], 1.46, .03, 0xffffff), parts = [body, cabin, roof];
-  for (const z of [-.79, .79]) {
-    parts.push(tube([suv ? -.62 : -.5, belt, z], [suv ? -.62 : -.45, h - .06, z * .93], .035, 0xdddddd, .035, 5), tube([.98, belt, z * .98], [.24, h - .06, z * .9], .03, 0xdddddd, .03, 5));
-    parts.push(box(.2, .13, .16, .72, belt + .08, z * 1.24, 0xeeeeee));
-  }
-  for (const x of [-1.36, 1.38]) for (const z of [-.84, .84]) parts.push(tube([x, .34, z - .12], [x, .34, z + .12], .34, 0x121314, .34, 18), tube([x, .34, z - .125], [x, .34, z + .125], .21, 0x8c9094, .21, 10));
-  parts.push(box(.04, .13, .5, 2.27, .47, 0, 0x202224), box(.03, .13, .32, -2.33, .68, 0, 0xd8d8d2), box(4.1, .1, 1.7, 0, .28, 0, 0x17181a));
-  return merge(parts);
-}
-export const carLights = suv => merge([-.68, .68].flatMap(z => [box(.06, .13, .34, 2.23, .68, z, 0xfff6dc), box(.06, .15, .3, -2.3, suv ? .86 : .77, z, 0xd01812)]));
-
 export function bikeFrame() {
   const blue = 0x2e6fa3, grey = 0x9ea3a6, black = 0x17181a, out = [
     tube([.42, .92, 0], [-.05, .34, 0], .038, blue), tube([-.05, .34, 0], [-.22, .86, 0], .03, blue), tube([-.05, .34, 0], [-.55, .34, .05], .018, blue), tube([-.05, .34, 0], [-.55, .34, -.05], .018, blue),
