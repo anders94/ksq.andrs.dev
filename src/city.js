@@ -191,10 +191,10 @@ export function facade() {
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .85 });
   mat.onBeforeCompile = s => {
     s.uniforms.uNight = shared.uNight; Object.assign(s.uniforms, shade);
-    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 cell; attribute vec3 look; varying vec4 vCell; varying vec3 vLook; varying vec3 vAt; varying vec3 vN;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCell = cell; vLook = look; vAt = position; vN = normal;');
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 cell; attribute vec4 look; varying vec4 vCell; varying vec3 vLook; varying float vFlat; varying vec3 vAt; varying vec3 vN;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCell = cell; vLook = look.xyz; vFlat = look.w; vAt = position; vN = normal;');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
-      varying vec4 vCell; varying vec3 vLook; varying vec3 vAt; varying vec3 vN; uniform float uNight; ${NOISE} ${SURFACE} ${MIRROR}
+      varying vec4 vCell; varying vec3 vLook; varying float vFlat; varying vec3 vAt; varying vec3 vN; uniform float uNight; ${NOISE} ${SURFACE} ${MIRROR}
       vec4 stuffed; float glass, lampy; vec3 inside;
       float span(float x, float a, float b, float w){ return smoothstep(a - w, a + w, x) - smoothstep(b - w, b + w, x); }
       // What is behind a window: a plain room as deep as it is wide, seen by looking along the ray to its nearest wall.
@@ -225,14 +225,35 @@ export function facade() {
           float shop = base * step(.5, st) * step(.35, h21(vec2(seed, 7.))) * step(fract(seed), .25); if (shop > .5) o = vec4(.06, .94, .13, .82);
           if (st > 5.5) { shop = 1.; o = vec4(.035, .965, .02, .98); } // a shop's own front
           float has = step(.1, size.x) * (1. - step(.5, base) * step(st, .5) * step(.86, h21(id + seed))) * step(vLook.z, 1.5) * step(-.001, c.y);
-          glass = span(f.x, o.x, o.y, w.x) * span(f.y, o.z, o.w, w.y) * has;
+          vec3 t = normalize(cross(vec3(0, 1, 0), vN)), v = normalize(vAt - cameraPosition), ray = vec3(-dot(v, t), v.y, -dot(v, vN));
+          // The pane stands back in the wall: follow the ray in to it, and where that meets the side of the opening first, show the side.
+          float deep = (1. - vFlat) * (st < .5 ? .09 : st > 2.5 && st < 3.5 || st > 4.5 ? .07 : .17) * (1. - smoothstep(.04, .2, px)); vec2 q = f + ray.xy / max(ray.z, .12) * deep / max(size, .1);
+          float hole = span(f.x, o.x, o.y, w.x) * span(f.y, o.z, o.w, w.y) * has; glass = hole; vec3 sun = vec3(0., 0., -1.);
+          #if NUM_DIR_LIGHTS > 0
+            sun = inverseTransformDirection(directionalLights[0].direction, viewMatrix); sun = vec3(-dot(sun, t), sun.y, dot(sun, vN));
+          #endif
+          float dusk = 0.;
+          if (deep > .001) {
+            glass *= span(q.x, o.x, o.y, w.x) * span(q.y, o.z, o.w, w.y);
+            if (sun.z > .03) { // the opening shades the pane, and the sill and the head the wall below them
+              vec2 k = sun.xy / sun.z, s = q + k * deep / max(size, .1); dusk = 1. - span(s.x, o.x, o.y, w.x + .01) * span(s.y, o.z, o.w, w.y + .01);
+              float drop = min(k.y * .1, .5) / size.y, over = span(f.x + k.x * .06 / size.x, o.x - .12 / size.x, o.y + .12 / size.x, w.x + .01) * has, sill = o.z - .09 / size.y;
+              diffuseColor.rgb *= 1. - .42 * deep / (deep + .03) * over * (1. - hole) * span(f.y, sill - drop, sill, w.y + .004);
+            }
+          }
           float edge = span(f.x, o.x - .07 / max(size.x, .1), o.y + .07 / max(size.x, .1), w.x) * span(f.y, o.z - .09 / size.y, o.w + .07 / size.y, w.y) * has;
-          diffuseColor.rgb = mix(diffuseColor.rgb, st < 1.5 ? vec3(.62, .6, .55) : diffuseColor.rgb * .55, (edge - glass) * .8);
+          vec3 side = (st < .5 ? vec3(.62, .6, .55) : diffuseColor.rgb) * (q.y > o.w ? .3 : q.y < o.z ? .95 : sun.z > .03 && (q.x < o.x) == (sun.x > 0.) ? .85 : .5);
+          bool stone = vFlat < .5 && st > .5 && st < 1.5; // brick has a stone sill and lintel, and its white frame stands back with the glass
+          if (stone) edge = max(hole, span(f.x, o.x - .1 / max(size.x, .1), o.y + .1 / max(size.x, .1), w.x) * max(span(f.y, o.z - .11 / size.y, o.z, w.y), span(f.y, o.w, o.w + .2 / size.y, w.y)) * has);
+          diffuseColor.rgb = mix(diffuseColor.rgb, stone ? vec3(.4, .37, .32) * (.85 + .3 * wear) : st < 1.5 ? vec3(.62, .6, .55) : diffuseColor.rgb * .55, (edge - hole) * .8);
+          diffuseColor.rgb = mix(diffuseColor.rgb, side, hole - glass); if (deep > .001) f = mix(f, clamp(q, o.xz, o.yw), hole);
           // Bars between the panes.
           float mid = st > 5.5 ? 0. : st < 2.5 ? max(1. - smoothstep(.0, .03 + w.y, abs(f.y - (o.z + o.w) * .5)), 0.) : 1. - smoothstep(.0, .015 + w.x, abs(f.x - .5));
-          float bar = glass * mid * .85 * (1. - smoothstep(.05, .3, px)); diffuseColor.rgb = mix(diffuseColor.rgb, st < 1.5 ? vec3(.5, .48, .44) : vec3(.16, .17, .18), bar); glass -= bar;
+          if (vFlat < .5 && st < 2.5 && shop < .5) { // a sash: a frame round the panes and a bar where they meet
+            vec2 rim = .055 / max(size, .1); mid = 1. - span(f.x, o.x + rim.x, o.y - rim.x, w.x) * span(f.y, o.z + rim.y, o.w - rim.y, w.y) * (1. - span(f.y, (o.z + o.w - rim.y) * .5, (o.z + o.w + rim.y) * .5, w.y));
+          }
+          float bar = glass * mid * .85 * (1. - smoothstep(.05, .3, px)); diffuseColor.rgb = mix(diffuseColor.rgb, (st < 1.5 ? vec3(.5, .48, .44) : vec3(.16, .17, .18)) * (1. - .45 * dusk), bar); glass -= bar;
           float r = h21(id + seed), on = step(1. - (.12 + uNight * .38 + shop * .5), r);
-          vec3 t = normalize(cross(vec3(0, 1, 0), vN)), v = normalize(vAt - cameraPosition), ray = vec3(-dot(v, t), v.y, -dot(v, vN));
           vec3 rm = mix(vec3(.3), room(f, max(size, .5), ray, r * 91.), 1. - smoothstep(.08, .4, px));
           // The top and one side of the opening throw a shadow on the pane.
           float shade = smoothstep(0., .1, o.w - f.y) * .5 + .5;
@@ -240,7 +261,7 @@ export function facade() {
           inside = mix(rm * (.055 + .1 * on + .1 * step(5.5, st) * on), vec3(.4, .38, .34) * .5, blind) * shade;
           lampy = on * glass * (.05 + uNight) * (1. - blind * .6);
           vec3 tint = st > 2.5 && st < 3.5 ? vec3(.05, .085, .1) : vec3(.03, .035, .04);
-          inside += tint * .5;
+          inside += tint * .5; inside *= 1. - .5 * dusk;
           diffuseColor.rgb = mix(diffuseColor.rgb, inside, glass);
           inside = rm * mix(vec3(1., .74, .42), vec3(.92, .95, 1.), step(.55, h21(vec2(seed, id.y))));
           diffuseColor.rgb *= 1. - .3 * (1. - smoothstep(0., 1.2, y)) * step(vLook.z, .5) * (1. - glass);
@@ -262,25 +283,29 @@ export function facade() {
 }
 
 export function buildings(map) {
-  const out = new THREE.Group(), tiles = new Map(), mat = out.userData.mat = facade(), size = 260, col = new THREE.Color(), top = new THREE.Color();
+  const trim = new Trim(map), out = new THREE.Group(), tiles = new Map(), mat = out.userData.mat = facade(), size = 260, col = new THREE.Color(), top = new THREE.Color();
   for (const b of map.buildings) {
     if (b.x) continue;
     const [x, z] = b.r[0][0], key = `${Math.floor(x / size)},${Math.floor(z / size)}`;
-    if (!tiles.has(key)) tiles.set(key, new Heap(['cell', 4], ['look', 3]));
+    if (!tiles.has(key)) tiles.set(key, new Heap(['cell', 4], ['look', 4]));
     const heap = tiles.get(key), rand = rng(b.d + 1), pal = WALLS[b.s];
     { let a = 0; const r = b.r[0]; r.forEach(([p, q], i) => { const [u, v] = r[(i + 1) % r.length]; a += p * v - u * q; }); b.k = b.d % 97 + (Math.abs(a) < 840 && b.h < 17 ? .5 : 0); } // a half says: a house, with no shop windows
     col.set(b.c ?? pal[Math.floor(rand() * pal.length)]); if (b.c !== undefined) { const h = col.getHSL({}); col.setHSL(h.h, h.s * .7, Math.min(.72, h.l)); } else col.offsetHSL(0, 0, (rand() - .5) * .06);
     top.set(b.t ?? [0x6d6b67, 0x8b8a86, 0xb1b0ab, 0x55534f][Math.floor(rand() * 4)]);
-    if (b.f) { modelled(heap, b, col, top); continue; }
+    const flat_ = b.y === undefined ? 1 : 0, low = b.e && new THREE.Color(b.e[1]); if (low) { const h = low.getHSL({}); low.setHSL(h.h, h.s * .7, Math.min(.72, h.l)); }
+    if (b.f) { modelled(heap, b, col, top, low, flat_, trim); continue; }
     const dome = b.o ? b.o[0] : 0, high = Math.max(b.l + .4, b.h - dome), lift = b.l > .5 ? 1 : 0;
     const floors = b.j ?? Math.max(1, Math.round((high - b.l) / FLOOR[b.s])), fh = (high - b.l) / floors;
     for (const r of b.r) for (let i = 0; i < r.length; i++) {
       const [ax, az] = r[i], [bx, bz] = r[(i + 1) % r.length], d = Math.hypot(bx - ax, bz - az); if (d < .05) continue;
-      const nx = (bz - az) / d, nz = -(bx - ax) / d, n = d < 1.3 ? 0 : Math.max(1, Math.round(d / (b.w ?? BAY[b.s]))), bw = n ? d / n : 0, look = [b.s, b.k, lift];
-      heap.quad(heap.v(bx, b.l, bz, nx, 0, nz, col, [n, 0, bw, fh], look), heap.v(ax, b.l, az, nx, 0, nz, col, [0, 0, bw, fh], look),
-        heap.v(ax, high, az, nx, 0, nz, col, [0, floors, bw, fh], look), heap.v(bx, high, bz, nx, 0, nz, col, [n, floors, bw, fh], look));
+      const nx = (bz - az) / d, nz = -(bx - ax) / d, n = d < 1.3 ? 0 : Math.max(1, Math.round(d / (b.w ?? BAY[b.s]))), bw = n ? d / n : 0;
+      for (const [f0, f1, c, s] of low && floors > 1 ? [[0, 1, low, b.e[0]], [1, floors, col, b.s]] : [[0, floors, col, b.s]]) {
+        const y0 = b.l + f0 * fh, y1 = b.l + f1 * fh, look = [s, b.k, lift, flat_];
+        heap.quad(heap.v(bx, y0, bz, nx, 0, nz, c, [n, f0, bw, fh], look), heap.v(ax, y0, az, nx, 0, nz, c, [0, f0, bw, fh], look), heap.v(ax, y1, az, nx, 0, nz, c, [0, f1, bw, fh], look), heap.v(bx, y1, bz, nx, 0, nz, c, [n, f1, bw, fh], look));
+      }
+      if (!flat_) { if (!b.g) trim.edge(heap, b, [ax, az], [bx, bz], high, b.y); if (low && floors > 1) trim.ledge(heap, b, [ax, az], [bx, bz], b.l + fh); }
     }
-    const plain = [0, 0, 0, 1], roof = [-1, 0, 0];
+    const plain = [0, 0, 0, 1], roof = [-1, 0, 0, 1];
     const { pts, tri } = flat(b.r), at = heap.count;
     for (const [px, pz] of pts) heap.v(px, high, pz, 0, 1, 0, top, plain, roof);
     for (const t of tri) heap.i.push(at + t[0], at + t[1], at + t[2]);
@@ -307,12 +332,12 @@ export function buildings(map) {
 }
 
 /** A building from the city's survey: real faces, on which bays and floors are laid out. */
-function modelled(heap, b, col, top) {
+function modelled(heap, b, col, top, low, flat_, trim) {
   const floors = b.j ?? Math.max(1, Math.round(b.h / FLOOR[b.s])), fh = b.h / floors, plant = new THREE.Color(0x9a9c9c), dark = top.clone().multiplyScalar(.8), lift = b.l > .5 ? 1 : 0;
   const put = (ring, holes, n, c, cell, look) => { // flat on its own plane
     const tall = Math.abs(n.y) < .5, u = new THREE.Vector3(-n.z, 0, n.x).normalize(), on = p => tall ? new THREE.Vector2(p[0] * u.x + p[2] * u.z, p[1]) : new THREE.Vector2(p[0], p[2]);
     const all = [ring, ...holes].flat(), at = heap.count; let tri; try { tri = THREE.ShapeUtils.triangulateShape(ring.map(on), holes.map(h => h.map(on))); } catch { return; }
-    for (const p of all) heap.v(...p, n.x, n.y, n.z, c, cell(p), look);
+    for (const p of all) heap.v(...p, n.x, n.y, n.z, c, cell(p), [...look, flat_]);
     const A = new THREE.Vector3(), B = new THREE.Vector3(), D = new THREE.Vector3();
     for (const [i, j, k] of tri) { A.set(...all[i]); B.set(...all[j]).sub(A); D.set(...all[k]).sub(A); B.cross(D).dot(n) > 0 ? heap.i.push(at + i, at + j, at + k) : heap.i.push(at + i, at + k, at + j); }
   };
@@ -321,16 +346,45 @@ function modelled(heap, b, col, top) {
     const n = new THREE.Vector3(); ring.forEach((p, i) => { const q = ring[(i + 1) % ring.length]; n.x += (p[1] - q[1]) * (p[2] + q[2]); n.y += (p[2] - q[2]) * (p[0] + q[0]); n.z += (p[0] - q[0]) * (p[1] + q[1]); }); if (n.lengthSq() < 1e-6) continue; n.normalize();
     if (!isWall) { put(ring, holes, n, n.y < 0 ? col : ring[0][1] > b.h + 1 ? dark : top, () => [0, 0, 0, 1], [-1, 0, 0]); continue; }
     const ux = -n.z, uz = n.x, us = ring.map(p => p[0] * ux + p[2] * uz), u0 = Math.min(...us), wide = Math.max(...us) - u0, y0 = Math.min(...ring.map(p => p[1])), y1 = Math.max(...ring.map(p => p[1])); if (wide < .02 || y1 - y0 < .02) continue;
+    if (!flat_) ring.forEach((p, i) => { const q = ring[(i + 1) % ring.length], y = p[1]; if (Math.abs(y - q[1]) < .15 && y > y1 - 1.2 && y > (y0 + y1) / 2 && y > b.h - 1.5 && y < b.h + 2.5) { const fwd = (q[0] - p[0]) * n.z - (q[2] - p[2]) * n.x < 0; trim.edge(heap, b, fwd ? [p[0], p[2]] : [q[0], q[2]], fwd ? [q[0], q[2]] : [p[0], p[2]], y, b.y); } });
     const bays = Math.max(1, Math.round(wide / (b.w ?? BAY[b.s]))), bw = wide / bays, cell = p => [(p[0] * ux + p[2] * uz - u0) / bw, p[1] / fh, bw, fh];
     // Machine rooms, parapets and slivers have no windows; nor do floors that the roof below or above would cut through.
     const machine = y0 > b.h - 2 && y1 - y0 < 7, lo = Math.ceil((y0 - .3) / fh) * fh, hi = Math.floor((y1 + .4) / fh) * fh, blank = [b.s === 3 || b.s === 5 ? 5 : b.s, b.k, 2];
     if (!machine && wide > 1.3 && !holes.length && hi - lo < fh * .9 && y1 - y0 > 3) { // too short for the building's own floors: it gets some that fit
       const k = Math.max(1, Math.round((y1 - y0) / fh)), own = (y1 - y0) / k, from = y0 < 1 ? 0 : 1; put(ring, [], n, col, p => [(p[0] * ux + p[2] * uz - u0) / bw, (p[1] - y0) / own + from, bw, own], [b.s, b.k, lift]); continue;
     }
+    if (low && !machine && !holes.length && wide < 1.3 && y0 < .1 && y1 > fh * 1.5) { put(cut(ring, fh, true), [], n, col, cell, blank); put(cut(ring, fh, false), [], n, low, cell, [b.e[0], b.k, 2]); trim.ledge(heap, b, [n.x, n.z], [u0, wide], fh, ring); continue; }
     if (machine || wide < 1.3 || hi - lo < fh * .9 || holes.length) { put(ring, holes, n, machine ? plant : col, cell, machine ? [5, b.k, 2] : blank); continue; }
     if (b.s === 3 || b.s === 5) { put(ring, [], n, col, cell, [b.s, b.k, lift]); continue; } // a glass skin runs on through
     const rest = [[cut(ring, lo, false), y0 < lo - .02], [cut(ring, hi, true), y1 > hi + .02]]; for (const [r, on] of rest) if (on && r.length > 2) put(r, [], n, col, cell, blank);
-    const mid = cut(cut(ring, lo, true), hi, false); if (mid.length > 2) put(mid, [], n, col, cell, [b.s, b.k, lift]);
+    const mid = cut(cut(ring, lo, true), hi, false), own = low && lo < .1 && hi > fh * 1.5; if (mid.length > 2) put(own ? cut(mid, fh, true) : mid, [], n, col, cell, [b.s, b.k, lift]);
+    if (own && mid.length > 2) { put(cut(mid, fh, false), [], n, low, cell, [b.e[0], b.k, lift]); trim.ledge(heap, b, [n.x, n.z], [u0, wide], fh, ring); }
+  }
+}
+
+/** Cornices at the roof and ledges above the shops, on walls that stand free. Walls run from a to b with the street at (bz - az, ax - bx). */
+class Trim {
+  constructor(map) { this.map = map; this.grid = new Map(); for (const b of map.buildings) { const xs = b.r[0].map(p => p[0]), zs = b.r[0].map(p => p[1]); for (let i = Math.floor(Math.min(...xs) / 30); i <= Math.floor(Math.max(...xs) / 30); i++) for (let j = Math.floor(Math.min(...zs) / 30); j <= Math.floor(Math.max(...zs) / 30); j++) { const k = i + ',' + j; if (!this.grid.has(k)) this.grid.set(k, []); this.grid.get(k).push(b); } } }
+  over(x, z, y, not) { return (this.grid.get(Math.floor(x / 30) + ',' + Math.floor(z / 30)) || []).some(b => b !== not && b.h > y && (b.l || 0) < y && contains(b.r[0], x, z)); }
+  edge(heap, b, a, e, y, out) {
+    const d = Math.hypot(e[0] - a[0], e[1] - a[1]); if (d < .8) return; const u = [(e[0] - a[0]) / d, (e[1] - a[1]) / d], n = [u[1], -u[0]], at = (s, o) => [a[0] + u[0] * s + n[0] * o, a[1] + u[1] * s + n[1] * o];
+    if ([.15, .5, .85].filter(k => this.over(...at(d * k, .5), y - .4, b)).length > 1) return;
+    // It turns the corner where the building does, and stops against a neighbour.
+    const past = (s, k) => !contains(b.r[0], ...at(s + k * .25, -.25)) && !this.over(...at(s + k * .4, -.4), y - .4, b) ? out : 0, s0 = -past(0, -1), s1 = d + past(d, 1), wood = b.s === 0, c = out < .1 ? new THREE.Color(0x8f8b83) : new THREE.Color(wood ? 0xa19e95 : [0xa9a294, 0x6b5a4c, 0x9c9588][b.d % 3]);
+    if (out < .1) return this.bar(heap, a, u, n, s0, s1, y - .22, y + .06, out, c);
+    this.bar(heap, a, u, n, s0, s1, y - .16, y + .06, out, c); this.bar(heap, a, u, n, s0 && -.12, s1 > d ? d + .12 : d, y - .3, y - .16, out * .55, c); this.bar(heap, a, u, n, s0 && -.05, s1 > d ? d + .05 : d, y - .56, y - .3, .05, c);
+    if (out > .3) { const k = Math.max(2, Math.round(d / 1.1)); for (let i = 0; i < k; i++) { const s = (i + .5) * d / k; this.bar(heap, a, u, n, s - .055, s + .055, y - .5, y - .16, out * .7, c); } }
+  }
+  ledge(heap, b, a, e, y, ring) {
+    if (ring) { const [nx, nz] = a, ux = -nz, uz = nx, [u0, wide] = e, p = ring[0], o = p[0] * nx + p[2] * nz, to = s => [ux * s + nx * o, uz * s + nz * o]; a = to(u0); e = to(u0 + wide); }
+    const d = Math.hypot(e[0] - a[0], e[1] - a[1]); if (d < .15) return; const u = [(e[0] - a[0]) / d, (e[1] - a[1]) / d], n = [u[1], -u[0]], m = [(a[0] + e[0]) / 2, (a[1] + e[1]) / 2];
+    if (this.over(m[0] + n[0] * .5, m[1] + n[1] * .5, y, b) || this.map.photo?.(m[0], m[1], Math.atan2(n[1], n[0]), d) > .2) return;
+    this.bar(heap, a, u, n, 0, d, y - .3, y + .02, .07, new THREE.Color(0x98948a)); this.bar(heap, a, u, n, 0, d, y + .02, y + .1, .16, new THREE.Color(0xa19d92));
+  }
+  bar(heap, a, u, n, s0, s1, y0, y1, out, c) { // the five sides that show
+    const at = (s, o) => [a[0] + u[0] * s + n[0] * o, a[1] + u[1] * s + n[1] * o], A = at(s0, -.02), B = at(s1, -.02), C = at(s1, out), D = at(s0, out);
+    const q = (N, ...p) => { const id = p.map(([v, y]) => heap.v(v[0], y, v[1], ...N, c, [0, 0, 0, 1], [-1, 0, 0, 1])), P = p.map(([v, y]) => new THREE.Vector3(v[0], y, v[1])); P[1].sub(P[0]).cross(P[2].sub(P[0])).dot(new THREE.Vector3(...N)) > 0 ? heap.quad(...id) : heap.quad(...id.reverse()); };
+    q([n[0], 0, n[1]], [D, y0], [C, y0], [C, y1], [D, y1]); q([0, -1, 0], [A, y0], [B, y0], [C, y0], [D, y0]); q([0, 1, 0], [A, y1], [B, y1], [C, y1], [D, y1]); q([-u[0], 0, -u[1]], [A, y0], [D, y0], [D, y1], [A, y1]); q([u[0], 0, u[1]], [B, y0], [C, y0], [C, y1], [B, y1]);
   }
 }
 
@@ -341,7 +395,7 @@ function round(heap, b, y, h, c) {
   const [cx, cz] = centre(b.r[0]), R = Math.min(...b.r[0].map(p => Math.hypot(p[0] - cx, p[1] - cz))), A = 32, E = 10, at = heap.count;
   for (let j = 0; j <= E; j++) for (let i = 0; i <= A; i++) {
     const a = i / A * Math.PI * 2, e = j / E * Math.PI / 2, x = Math.cos(a) * Math.cos(e), z = Math.sin(a) * Math.cos(e), s = Math.sin(e), n = Math.hypot(x, z, s * R / h);
-    heap.v(cx + x * R, y + s * h, cz + z * R, x / n, s * R / h / n, z / n, c, [0, 0, 0, 1], [-1, 0, 0]);
+    heap.v(cx + x * R, y + s * h, cz + z * R, x / n, s * R / h / n, z / n, c, [0, 0, 0, 1], [-1, 0, 0, 1]);
   }
   for (let j = 0; j < E; j++) for (let i = 0; i < A; i++) { const p = at + j * (A + 1) + i; heap.quad(p, p + A + 1, p + A + 2, p + 1); }
 }
@@ -356,8 +410,8 @@ function gable(heap, b, y, wallc, roofc) {
     for (let i = 2; i < id.length; i++) heap.i.push(id[0], id[i - 1], id[i]);
   };
   const at = (v, h, out = 1.05) => [cx + (v[0] - cx) * out, h, cz + (v[1] - cz) * out], t = y + up, o = y - .12;
-  face([at(p, o), at(q, o), at(e1, t), at(e0, t)], dark, [-1, 0, 0]); face([at(r, o), at(s, o), at(e0, t), at(e1, t)], dark, [-1, 0, 0]);
-  face([at(p, y, 1), at(e0, t, 1), at(s, y, 1)], wallc, [0, 3, 1]); face([at(q, y, 1), at(e1, t, 1), at(r, y, 1)], wallc, [0, 3, 1]);
+  face([at(p, o), at(q, o), at(e1, t), at(e0, t)], dark, [-1, 0, 0, 1]); face([at(r, o), at(s, o), at(e0, t), at(e1, t)], dark, [-1, 0, 0, 1]);
+  face([at(p, y, 1), at(e0, t, 1), at(s, y, 1)], wallc, [0, 3, 1, 1]); face([at(q, y, 1), at(e1, t, 1), at(r, y, 1)], wallc, [0, 3, 1, 1]);
 }
 
 /** Lift houses and air handlers on the big flat roofs. */
@@ -369,9 +423,9 @@ function boxes(heap, b, y, rand) {
     const x = x0 + rand() * (x1 - x0), z = z0 + rand() * (z1 - z0), w = 2 + rand() * 4, d = 1.5 + rand() * 3, h = 1.4 + rand() * 2.4;
     const ring = [[-w, -d], [w, -d], [w, d], [-w, d]].map(([u, v]) => [x + Math.cos(a) * u - Math.sin(a) * v, z + Math.sin(a) * u + Math.cos(a) * v]);
     if (!ring.every(v => contains(r, ...v)) || b.r.slice(1).some(o => contains(o, x, z))) continue;
-    ring.forEach((v, k) => { const n = ring[(k + 1) % 4], l = Math.hypot(n[0] - v[0], n[1] - v[1]), nx = (n[1] - v[1]) / l, nz = -(n[0] - v[0]) / l, look = [-1, 0, 0], f = [0, 0, 0, 1];
+    ring.forEach((v, k) => { const n = ring[(k + 1) % 4], l = Math.hypot(n[0] - v[0], n[1] - v[1]), nx = (n[1] - v[1]) / l, nz = -(n[0] - v[0]) / l, look = [-1, 0, 0, 1], f = [0, 0, 0, 1];
       heap.quad(heap.v(...[n[0], y, n[1]], nx, 0, nz, c, f, look), heap.v(v[0], y, v[1], nx, 0, nz, c, f, look), heap.v(v[0], y + h, v[1], nx, 0, nz, c, f, look), heap.v(n[0], y + h, n[1], nx, 0, nz, c, f, look)); });
-    const k = ring.map(v => heap.v(v[0], y + h, v[1], 0, 1, 0, c, [0, 0, 0, 1], [-1, 0, 0])); heap.quad(k[3], k[2], k[1], k[0]);
+    const k = ring.map(v => heap.v(v[0], y + h, v[1], 0, 1, 0, c, [0, 0, 0, 1], [-1, 0, 0, 1])); heap.quad(k[3], k[2], k[1], k[0]);
   }
 }
 

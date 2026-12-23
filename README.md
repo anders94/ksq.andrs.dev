@@ -21,7 +21,7 @@ to fly to are near the top and the end of `tools/build_map.py`.
 
 - Streets, building parts, trees, signals, docks: © OpenStreetMap contributors, ODbL 1.0. The map file is offered under the same licence.
 - Bridge and underpass heights are judged from clearances, not surveyed; they are set in `tools/build_map.py` under "bridges and underpasses".
-- What buildings along the main streets are made of, their colours and their floors were judged by eye from street photos; they are listed in `tools/looks.json`. Buildings that nobody has looked at get the same mix, by size.
+- What buildings along the main streets are made of, their colours and their floors were judged by eye from street photos; they are listed in `tools/looks.json`. Buildings that nobody has looked at get the same mix, by size. Those with an `edge` there also get a cornice, windows set back in the wall and, with a `base`, a ground floor of another material.
 - Most building shapes in Cambridge: the city's [3D model](https://www.cambridgema.gov/GIS/3D/3ddata) (CyberCity 3D, from 2010 to 2021 flights), published "as is" with no licence named.
 - Streets are drawn level, so `tools/models.py` brings down buildings the survey starts above them (MIT Sloan stands 3.3 m up), and turns round walls that face into their own building. Openings over 2.6 m, such as skybridges and passages, are left.
 - Shops and mapped entrances: OpenStreetMap, so the names are real but the look of each front is made up. Most house doors are guessed: one each, facing the nearest street.

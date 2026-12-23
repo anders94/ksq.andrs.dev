@@ -452,6 +452,8 @@ for b in kept:
             l['used'] += 1; row['s'], row['c'] = MATTER.index(l['of']), colour(l['colour'])
             if 'floors' in l: row['j'] = l['floors']
             if 'bay' in l: row['w'] = l['bay']
+            if 'edge' in l: row['y'] = l['edge']
+            if 'base' in l: row['e'] = [MATTER.index(l['base'][0]), colour(l['base'][1])]
             if 'high' in l and not hasattr(b, 'faces'): row['h'] = l['high']
         houses.append(row)
 say('looks', len(looks), 'of which not on just one building:', [l['at'] for l in looks if l['used'] != 1])
