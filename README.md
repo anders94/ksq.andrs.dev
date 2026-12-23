@@ -47,6 +47,19 @@ To make them again, put a Mapillary client token in `data/raw/mapillary.token` (
 - `public/photos/LICENSE.txt` has the licence. The logo and link on screen are a condition of using the photos.
 - Without `public/data/photos.json` every wall is drawn, as before.
 
+## Things in the street
+
+`public/data/things.json` says where manholes, drains, hydrants, bins, benches, signs, poles and so on are. It is checked in. To make it again (needs the Mapillary token):
+
+    npm run fetch                                             # with it, what OpenStreetMap has
+    data/raw/venv/bin/python tools/photos_fetch.py things     # what Mapillary made out in street photos, about 15 MB
+    data/raw/venv/bin/python tools/things.py
+
+- The places are real to a metre or two; each thing is then moved to where it can stand, by the kerb and clear of walls, doors and the lines people walk on. What finds no room is left out. The models and signs are drawn here, and each kind looks the same everywhere.
+- Mends in the asphalt, stains, leaves and the studded pads at crossings are made up.
+- Wires are guessed: they hang where at least three poles stand in a row.
+- The parts of the file keep their sources' licences: Mapillary CC BY-SA 4.0, OpenStreetMap ODbL 1.0. Without the file the streets are bare, as before.
+
 ## Code
 
 | File | What it does |
@@ -58,6 +71,7 @@ To make them again, put a Mapillary client token in `data/raw/mapillary.token` (
 | `src/surface.js` | brick, concrete and asphalt pictures, soft shade, window reflections |
 | `src/bridges.js` | bridges, viaducts, underpasses, how trains run |
 | `src/landmarks.js` | MIT buildings modelled by hand |
+| `src/things.js` | manholes, mends, leaves, hydrants, bins, benches, signs, poles and wires |
 | `src/street.js` | trees, lamps, signals, parked cars, docks |
 | `src/traffic.js` | how cars and people move |
 | `src/cars.js` | car bodies, wheels, paint and lamps |

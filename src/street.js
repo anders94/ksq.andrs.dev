@@ -37,7 +37,7 @@ export class Near {
 }
 
 export class Street {
-  constructor(map, scene) {
+  constructor(map, scene, things) {
     this.map = map; this.group = new THREE.Group(); scene.add(this.group);
     const rand = rng(41), plain = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .7 });
     const glow = this.glow = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .4, emissive: 0xffffff, emissiveIntensity: .25 });
@@ -68,10 +68,11 @@ export class Street {
     this.further = cars.map((c, i) => new Near(c, 260, 110, [[shell(i, false), paints[i], 1, 1], blob(5.4, 2.7)], 65));
 
     // Lamps, on alternate sides.
-    const lamps = [];
+    const lamps = [], stood = new Set(), cell = (x, z) => Math.round(x) * 1e5 + Math.round(z), taken = (x, z) => { for (let i = -1; i < 2; i++) for (let j = -1; j < 2; j++) if (stood.has(cell(x + i, z + j))) return true; return false; };
+    if (things) for (const k of ['pole', 'hydrant', 'bin', 'cabinet', 'mailbox', 'meter', 'rack', 'bench', 'phone', 'sign', 'bus']) for (const [x, z] of things.all(k)) stood.add(cell(x, z));
     for (const e of map.edges) for (let s = 14, k = 0; s < e.len - 8; s += 27, k++) {
       const p = along(e, s), side = k % 2 ? 1 : -1, off = (side > 0 ? e.R : e.L) + .55, x = p.x - Math.sin(p.dir) * off * side, z = p.z + Math.cos(p.dir) * off * side;
-      if (map.inside(x, z) && !map.paved(x, z, e.up) && !map.walls.near(x, z, .6).length) lamps.push({ x, z, y: map.level(x, z, e.up), dir: p.dir - side * Math.PI / 2, r: .16 });
+      if (map.inside(x, z) && !taken(x, z) && !map.paved(x, z, e.up) && !map.walls.near(x, z, .6).length) lamps.push({ x, z, y: map.level(x, z, e.up), dir: p.dir - side * Math.PI / 2, r: .16 });
     }
     const pool = new THREE.Mesh(new THREE.PlaneGeometry(15, 15).rotateX(-Math.PI / 2).translate(2.4, .04, 0));
     this.poolMat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -16, uniforms: { uNight: shared.uNight },
@@ -159,7 +160,7 @@ export class Street {
   }
   /** Round things to bump into. */
   solids(x, z, y = 0) {
-    const out = [...this.trees.around(x, z, 3), ...this.lamps.around(x, z, 3), ...this.docks.around(x, z, 3), ...(this.posts ?? []).filter(p => Math.abs(p.x - x) < 5 && Math.abs(p.z - z) < 5)];
+    const out = [...this.trees.around(x, z, 3), ...this.lamps.around(x, z, 3), ...this.docks.around(x, z, 3), ...(this.things ?? []).flatMap(n => n.around(x, z, 3)), ...(this.posts ?? []).filter(p => Math.abs(p.x - x) < 5 && Math.abs(p.z - z) < 5)];
     for (const s of this.map.signals) if (Math.abs(s.px - x) < 3 && Math.abs(s.pz - z) < 3) out.push({ x: s.px, z: s.pz, y: s.y, r: .15 });
     for (const c of this.cars.flatMap(n => n.around(x, z, 5))) for (const o of [-1.35, 0, 1.35]) out.push({ x: c.x + Math.cos(c.dir) * o, z: c.z + Math.sin(c.dir) * o, y: c.y, r: .92 });
     return out.filter(o => Math.abs((o.y ?? 0) - y) < 3);

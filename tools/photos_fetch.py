@@ -6,6 +6,7 @@
                                             the best photos of the walls in that part of the map, no more than so many MB,
                                             with their 3D points (sfm/) and the outlines of what is in them (det/)
     photos_fetch.py previews (the same)     small copies only, to line up and choose from
+    photos_fetch.py things                  where signs, manholes, bins, poles and so on stand: things.json, at most 30 MB
     photos_fetch.py picked MB [mid] [ID ...]  full-size copies of those chosen in photos_walls.json, or 2048 wide
 
 Needs a client token from mapillary.com/dashboard/developers in data/raw/mapillary.token. It goes to
@@ -61,16 +62,16 @@ def download(url, most=60e6):
     if len(b) > most: raise ValueError('picture too large')
     return b
 
-def search(b, depth=0):
-    """All photos in a box of degrees (west, south, east, north), in quarters where there are too many."""
+def search(b, depth=0, what='images', fields=FIELDS):
+    """All photos (or other things) in a box of degrees (west, south, east, north), in quarters where there are too many."""
     try:
-        got = ask('images', fields=FIELDS, bbox=','.join(f'{v:.6f}' for v in b), limit=LIMIT)['data']
+        got = ask(what, fields=fields, bbox=','.join(f'{v:.6f}' for v in b), limit=LIMIT)['data']
         if len(got) < LIMIT: return got
         why = 'full'
     except ValueError as e: got, why = [], str(e)
     if depth > 5: print('gave up on a box:', why, file=sys.stderr); return got
     w, s, e, n = b; x, y = (w + e) / 2, (s + n) / 2
-    return [i for q in ((w, s, x, y), (x, s, e, y), (w, y, x, n), (x, y, e, n)) for i in search(q, depth + 1)]
+    return [i for q in ((w, s, x, y), (x, s, e, y), (w, y, x, n), (x, y, e, n)) for i in search(q, depth + 1, what, fields)]
 
 def camera(i):
     """Where a photo was taken and what it takes in: x, z, the middle of the view as a direction, half its width in radians."""
@@ -148,6 +149,16 @@ def survey():
         with open(have, 'w') as f: json.dump(images, f, separators=(',', ':'))
     views = seen(town, walls, images); report(town, walls, images, views); picture(town, walls, images, views, f'{DIR}/coverage.png'); samples(walls, images, views, f'{DIR}/samples.jpg')
 
+def things():
+    """What Mapillary has made out in the photos, each put where several photos agree it stands."""
+    x0, z0, x1, z1 = Town().box; size = 250; cells = [(x, z) for x in np.arange(x0, x1, size) for z in np.arange(z0, z1, size)]; most = 30e6
+    def one(c):
+        if GOT[0] > most: raise SystemExit('Stopped: more than 30 MB')
+        w, n = lonlat(*c); e, s = lonlat(min(c[0] + size, x1), min(c[1] + size, z1)); return search((w, s, e, n), 0, 'map_features', 'id,geometry,object_value,object_type,aligned_direction,first_seen_at,last_seen_at')
+    with cf.ThreadPoolExecutor(8) as ex: got = list({i['id']: i for g in ex.map(one, cells) for i in g}.values())
+    with open(f'{DIR}/things.json', 'w') as f: json.dump(got, f, separators=(',', ':'))
+    print(len(got), 'things,', round(GOT[0] / 1e6, 1), 'MB;', Counter(i['object_value'] for i in got).most_common(70))
+
 def year(i): return time.gmtime(i['captured_at'] / 1000).tm_year
 def sharp(i, d): return (max(i['width'], i['height']) / (2 * math.pi) if i.get('is_pano') else (i.get('camera_parameters') or [.85])[0] * min(2048, max(i['width'], i['height']))) / d
 def worth(i, d, slant):
@@ -207,7 +218,7 @@ def picked(most, *which):
 
 if __name__ == '__main__':
     what = sys.argv[1] if len(sys.argv) > 1 else ''
-    if not (what == 'survey' or what == 'picked' and len(sys.argv) > 2 or what in ('photos', 'previews') and 7 <= len(sys.argv) <= 9): sys.exit(__doc__)
+    if not (what in ('survey', 'things') or what == 'picked' and len(sys.argv) > 2 or what in ('photos', 'previews') and 7 <= len(sys.argv) <= 9): sys.exit(__doc__)
     KEY = token()
-    try: survey() if what == 'survey' else picked(float(sys.argv[2]), *sys.argv[3:]) if what == 'picked' else photos(*map(float, sys.argv[2:7]), *sys.argv[7:], **({'small': True} if what == 'previews' else {}))
+    try: survey() if what == 'survey' else things() if what == 'things' else picked(float(sys.argv[2]), *sys.argv[3:]) if what == 'picked' else photos(*map(float, sys.argv[2:7]), *sys.argv[7:], **({'small': True} if what == 'previews' else {}))
     except NoEntry as e: sys.exit(str(e))
