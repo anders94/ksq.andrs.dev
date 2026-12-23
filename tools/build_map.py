@@ -364,10 +364,12 @@ def style(b, seed):
     for w, s in (('brick', 1), ('limestone', 2), ('stone', 2), ('masonry', 2), ('glass', 3), ('concrete', 4), ('cement', 4), ('metal', 5), ('alum', 5), ('wood', 0)):
         if w in m: return s
     if b.g.centroid.y > 700: return 1
-    if k in HOUSE or (a < 260 and b.top < 14): return 0 if seed % 10 < 7 else 1
+    # The mix is that of the buildings in tools/looks.json, by size.
+    if k in HOUSE or (a < 260 and b.top < 14): return 0 if seed % 10 < 8 else 1
     if k in ('university', 'college', 'dormitory'): return (2, 2, 4, 1, 1)[seed % 5]
-    if b.top > 24: return (3, 5, 3, 1, 5, 4)[seed % 6]
-    return (1, 1, 5, 1, 4)[seed % 5]
+    if b.top > 24: return (1, 5, 3, 1, 2, 1, 4, 5, 3, 1)[seed % 10]
+    if a < 500: return (0, 1)[seed % 2]
+    return (1, 1, 4, 1, 1, 1, 4, 1, 1, 2)[seed % 10]
 
 def enc(c):
     """A line of points as whole numbers, each from the one before."""
@@ -447,7 +449,8 @@ for b in kept:
             row.pop('g', None); row.pop('u', None)
             if b.made is not None and not b.t.get('building:material'): row['s'] = b.made
         for l in mine:
-            l['used'] += 1; row['s'], row['c'], row['j'] = MATTER.index(l['of']), colour(l['colour']), l['floors']
+            l['used'] += 1; row['s'], row['c'] = MATTER.index(l['of']), colour(l['colour'])
+            if 'floors' in l: row['j'] = l['floors']
             if 'bay' in l: row['w'] = l['bay']
             if 'high' in l and not hasattr(b, 'faces'): row['h'] = l['high']
         houses.append(row)
