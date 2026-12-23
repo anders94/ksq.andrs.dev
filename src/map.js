@@ -1,7 +1,9 @@
 // Reads the map file (made by tools/build_map.py) and answers questions about it.
+import { lower } from './ramps.js';
 export const WALK = 0.12, WATER = -3;
 
-export async function loadMap() {
+/** pads will say where the kerb is lowered. */
+export async function loadMap(pads) {
   const r = await fetch(`${import.meta.env.BASE_URL}data/kendall.json`);
   if (!r.ok) throw Error(`the map did not load (${r.status})`);
   const m = await r.json(), k = 1 / m.unit;
@@ -49,7 +51,7 @@ export async function loadMap() {
   g.fillStyle = '#fff'; draw(g, 'road');
   const d = g.getImageData(0, 0, w, h).data, road = new Uint8Array(w * h);
   for (let i = 0; i < road.length; i++) road[i] = d[i * 4 + 3] > 127;
-  levels(m, canvas, x0, z0, w, h, road);
+  lower(m, await pads); levels(m, canvas, x0, z0, w, h, road);
   m.inside = (x, z, pad = 4) => x > x0 + pad && x < x1 - pad && z > z0 + pad && z < z1 - pad;
   const c = m.picture = canvas(), q = c.getContext('2d');
   q.fillStyle = '#d9d6cd'; q.fillRect(0, 0, w, h);
@@ -133,10 +135,10 @@ function levels(m, canvas, x0, z0, w, h, road) {
   };
   m.paved = (x, z, up = 0) => { const c = cell(x, z); return id[c] && (hole[c] || up && Math.abs(m.base(x, z, up) - m.base(x, z)) > .3) ? deck[c] === 1 : road[c] === 1; };
   m.isRoad = (x, z) => m.paved(x, z);
-  m.level = (x, z, up = 0) => m.base(x, z, up) + (m.paved(x, z, up) ? 0 : WALK);
+  m.level = (x, z, up = 0) => m.base(x, z, up) + (m.paved(x, z, up) ? 0 : WALK - m.dip(x, z));
   /** What a wheel at height y stands on here, or falls to. */
   m.floor = (x, z, y = 0) => {
-    const c = cell(x, z), t = m.strips[id[c] - 1], g = (t?.flat ? 0 : m.rise(x, z)) + (road[c] ? 0 : WALK); if (!t || t.shut) return g;
+    const c = cell(x, z), t = m.strips[id[c] - 1], g = (t?.flat ? 0 : m.rise(x, z)) + (road[c] ? 0 : WALK - m.dip(x, z)); if (!t || t.shut) return g;
     const s = m.stripY(t, x, z) + (deck[c] ? 0 : WALK); if (hole[c]) return s;
     const hi = Math.max(g, s), lo = Math.min(g, s); return hi <= y + .7 ? hi : lo;
   };

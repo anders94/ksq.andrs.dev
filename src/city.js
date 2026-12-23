@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { WALK, WATER, rng } from './map.js';
 export { NOISE, GROUND, wall, flat, tess };
 import { shared } from './sky.js';
+import { carve, creased } from './ramps.js';
 import { shade, SURFACE, MIRROR } from './surface.js';
 
 const NOISE = `
@@ -51,6 +52,13 @@ const GROUND = { road: [0, 0x595a5b], brick: [1, 0x8d5e4c], concrete: [2, 0x9d9b
 export function ground(map) {
   const out = new THREE.Group(), heap = new Heap(['kind', 1]);
   const touch = (a, b) => map.ramps.some(({ box: [x0, z0, x1, z1] }) => Math.max(a[0], b[0]) > x0 && Math.min(a[0], b[0]) < x1 && Math.max(a[1], b[1]) > z0 && Math.min(a[1], b[1]) < z1);
+  // At a crossing the sidewalk is cut round the ramp, which is of concrete whatever it runs through.
+  const cast = new THREE.Color(0xaeaaa0), ramped = ([a, b, c]) => map.dips(Math.min(a[0], b[0], c[0]), Math.min(a[1], b[1], c[1]), Math.max(a[0], b[0], c[0]), Math.max(a[1], b[1], c[1])).size;
+  const piece = (abc, kind, c, rise) => carve(map, abc, (poly, slope) => {
+    const y = ([x, z]) => WALK + rise(x, z) - (slope ? map.dip(x, z) : 0), n = [0, 1, 0]; let area = 0; // which way it leans, from its corners
+    if (slope) { let nx = 0, ny = 0, nz = 0; poly.forEach((p, i) => { const q = poly[(i + 1) % poly.length], a = y(p), b = y(q); nx += (a - b) * (p[1] + q[1]); ny += (p[1] - q[1]) * (p[0] + q[0]); nz += (p[0] - q[0]) * (a + b); }); area = Math.hypot(nx, ny, nz); if (area > 1e-6) { const u = Math.sign(ny) / area; n[0] = nx * u; n[1] = ny * u; n[2] = nz * u; } }
+    const at = heap.count; for (const p of poly) heap.v(p[0], y(p), p[1], ...n, slope ? cast : c, [slope ? 9 : kind]); for (let i = 2; i < poly.length; i++) heap.i.push(at, at + i - 1, at + i);
+  });
   for (const k in map.ground) {
     if (k === 'water') continue;
     const [kind, hex] = GROUND[k], c = new THREE.Color(hex), y = k === 'road' ? 0 : WALK;
@@ -58,11 +66,11 @@ export function ground(map) {
       const { pts, tri } = flat(rings), at = heap.count;
       if (!rings.some(r => r.some((p, i) => touch(p, r[(i + 1) % r.length])))) { // the streets are one shape with the blocks as holes
         for (const [x, z] of pts) heap.v(x, y, z, 0, 1, 0, c, [kind]);
-        for (const t of tri) heap.i.push(at + t[0], at + t[1], at + t[2]); continue;
+        for (const t of tri) { const abc = t.map(i => pts[i]); if (k === 'road' || !ramped(abc)) heap.i.push(at + t[0], at + t[1], at + t[2]); else piece(abc, kind, c, () => 0); } continue;
       }
       tess(pts, tri, touch, (...abc) => { // what lies under a bridge stays down
-        const low = map.under((abc[0][0] + abc[1][0] + abc[2][0]) / 3, (abc[0][1] + abc[1][1] + abc[2][1]) / 3);
-        heap.i.push(...abc.map(([x, z]) => heap.v(x, y + (low ? 0 : map.rise(x, z)), z, 0, 1, 0, c, [kind])));
+        const low = map.under((abc[0][0] + abc[1][0] + abc[2][0]) / 3, (abc[0][1] + abc[1][1] + abc[2][1]) / 3), rise = low ? () => 0 : map.rise;
+        if (k !== 'road' && ramped(abc)) piece(abc, kind, c, rise); else heap.i.push(...abc.map(([x, z]) => heap.v(x, y + rise(x, z), z, 0, 1, 0, c, [kind])));
       });
     }
   }
@@ -88,7 +96,8 @@ export function ground(map) {
           diffuseColor.rgb *= .85 + big * .3;
         } else if (k < 2.5 || (k > 3.5 && k < 4.5)) { // concrete, cast in squares
           float size = k < 3. ? 1.5 : .9; vec2 i = floor(q / size); diffuseColor.rgb *= .86 + h21(i) * .14 + big * .16;
-        } else if (k < 3.5) diffuseColor.rgb *= .84 + big * .26 + (grain - .5) * .2;
+        } else if (k > 8.5) diffuseColor.rgb *= (.84 + big * .22 + (grain - .5) * .16) * (1. - .05 * fine * vn(q * vec2(90., 90.))); // a ramp, one slab
+        else if (k < 3.5) diffuseColor.rgb *= .84 + big * .26 + (grain - .5) * .2;
         else { // grass, with fallen leaves; yards are grass and paving by turns
           float g = vn(q * 2.3) * .5 + vn(q * 9.) * .5, green = k > 6.5 ? smoothstep(.42, .58, vn(q * .045 + 31.)) : 1.;
           vec3 lawn = (k > 6.5 ? vec3(.105, .15, .052) : diffuseColor.rgb) * (.62 + g * .5 + (grain - .5) * .5);
@@ -105,7 +114,7 @@ export function ground(map) {
 
   // Granite kerbs.
   const kerb = new Heap(), granite = new THREE.Color(0x9b9a97);
-  for (const l of map.kerbs) wall(kerb, l, 0, WALK, granite, map.lowly);
+  for (const l of map.kerbs) wall(kerb, creased(map, l), 0, WALK, granite, map.lowly, map.dip);
   // Sea walls and the sides of bridges.
   const stone = new Heap(), block = new THREE.Color(0x8b8378);
   for (const l of map.shores) wall(stone, l, WATER - 1, WALK, block);
@@ -132,12 +141,12 @@ export function ground(map) {
   return out;
 }
 
-/** A wall along a line, from y0 to y1 above the ground, or above what base says. */
-function wall(heap, l, y0, y1, c, base) {
+/** A wall along a line, from y0 to y1 above the ground, or above what base says; dip says how much is cut off its top. */
+function wall(heap, l, y0, y1, c, base, dip = () => 0) {
   if (base) l = finer(l);
   for (let i = 1; i < l.length; i++) {
     const [ax, az] = l[i - 1], [bx, bz] = l[i], ha = base ? base(ax, az) : 0, hb = base ? base(bx, bz) : 0, d = Math.hypot(bx - ax, bz - az) || 1, nx = (bz - az) / d, nz = -(bx - ax) / d;
-    heap.quad(heap.v(bx, y0 + hb, bz, nx, 0, nz, c), heap.v(ax, y0 + ha, az, nx, 0, nz, c), heap.v(ax, y1 + ha, az, nx, 0, nz, c), heap.v(bx, y1 + hb, bz, nx, 0, nz, c));
+    heap.quad(heap.v(bx, y0 + hb, bz, nx, 0, nz, c), heap.v(ax, y0 + ha, az, nx, 0, nz, c), heap.v(ax, y1 + ha - dip(ax, az), az, nx, 0, nz, c), heap.v(bx, y1 + hb - dip(bx, bz), bz, nx, 0, nz, c));
   }
 }
 export function finer(l, most = 5) {

@@ -68,7 +68,7 @@ export class Things {
   lie(data) {
     const { map } = this, S = 256, c = document.createElement('canvas'); c.width = c.height = S * 4; const g = c.getContext('2d'); LIDS.forEach((draw, i) => { g.save(); g.translate(i % 4 * S + S / 2, Math.floor(i / 4) * S + S / 2); g.scale(S / 2 * .97, S / 2 * .97); draw(g); g.restore(); });
     const p = [], u = [], n = [], put = (x, z, dir, l, w, i) => { // l along dir, w across
-      const C = Math.cos(dir), Z = Math.sin(dir), u0 = i % 4 / 4, v1 = 1 - Math.floor(i / 4) / 4, q = [[-1, -1], [-1, 1], [1, 1], [1, -1]].map(([a, b]) => { const X = x + C * a * l / 2 - Z * b * w / 2, Y = z + Z * a * l / 2 + C * b * w / 2; return [X, map.level(x, z) - map.base(x, z) + map.base(X, Y) + .014, Y, u0 + (b + 1) / 8, v1 - (1 - a) / 8]; });
+      const C = Math.cos(dir), Z = Math.sin(dir), u0 = i % 4 / 4, v1 = 1 - Math.floor(i / 4) / 4, q = [[-1, -1], [-1, 1], [1, 1], [1, -1]].map(([a, b]) => { const X = x + C * a * l / 2 - Z * b * w / 2, Y = z + Z * a * l / 2 + C * b * w / 2; return [X, map.level(x, z) - map.base(x, z) + map.base(X, Y) + (map.paved(x, z) ? 0 : map.dip(x, z) - map.dip(X, Y)) + .014, Y, u0 + (b + 1) / 8, v1 - (1 - a) / 8]; });
       for (const j of [0, 1, 2, 0, 2, 3]) { p.push(...q[j].slice(0, 3)); u.push(q[j][3], q[j][4]); n.push(0, 1, 0); }
     };
     data.all('manhole').forEach(([x, z, dir], i) => put(x, z, dir + i * 1.7, .74, .74, i % 3));

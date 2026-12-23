@@ -57,7 +57,7 @@ To make them again, put a Mapillary client token in `data/raw/mapillary.token` (
 
 - The places are real to a metre or two; each thing is then moved to where it can stand, by the kerb and clear of walls, doors and the lines people walk on. What finds no room is left out. The models and signs are drawn here, and each kind looks the same everywhere.
 - Street lamps are of the kind seen nearest on the same street in our photos (`LOOKS` in `tools/things.py`). Where none was seen for 24 m along a street, `src/lamps.js` adds one by rule.
-- Mends in the asphalt, stains, leaves and the studded pads at crossings are made up.
+- Mends in the asphalt, stains and leaves are made up. So are the studded pads: one goes wherever a crossing meets a kerb, and `src/ramps.js` lowers the sidewalk and the kerb there.
 - Wires are guessed: they hang where at least three poles stand in a row.
 - The parts of the file keep their sources' licences: Mapillary CC BY-SA 4.0, OpenStreetMap ODbL 1.0. Without the file the streets are bare, as before.
 
@@ -73,6 +73,7 @@ To make them again, put a Mapillary client token in `data/raw/mapillary.token` (
 | `src/bridges.js` | bridges, viaducts, underpasses, how trains run |
 | `src/landmarks.js` | MIT buildings modelled by hand |
 | `src/things.js` | manholes, mends, leaves, hydrants, bins, benches, signs, poles and wires |
+| `src/ramps.js` | lowered kerbs at the crossings |
 | `src/lamps.js` | street lamps of five kinds, and their light on everything after dark |
 | `src/street.js` | trees, signals, parked cars, docks |
 | `src/traffic.js` | how cars and people move |
