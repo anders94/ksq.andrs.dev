@@ -72,7 +72,7 @@ export function rider(look, far = false) {
   }
   return mergeGeometries(out);
 }
-const BEND = `attribute vec2 part; attribute vec2 gait;
+export const BEND = `attribute vec2 part; attribute vec2 gait;
   vec2 rotated(vec2 v, float a) { float c = cos(a), s = sin(a); return vec2(c * v.x - s * v.y, s * v.x + c * v.y); }
   void walk(inout vec3 p, inout vec3 n) {
     float limb = part.y, k = gait.y;

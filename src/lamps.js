@@ -47,10 +47,11 @@ export function lampMeshes(list, plain, glow) {
 }
 
 // ---------------------------------------------------------------- the light
-const F = 1.6, FAR = 25, RAYS = 96, FULL = 8, light = { uLamps: { value: null }, uLampBox: { value: new THREE.Vector4() }, uNight: shared.uNight };
-/** Red: how much light falls on level ground. Green and blue: the side it comes from. Alpha: how high the ground under the lamp is. */
+const F = 1.6, FAR = 25, RAYS = 96, FULL = 8; export const light = { FAR, uFirst: { value: null }, uSecond: { value: null }, uCast: { value: null }, uCastAt: { value: new THREE.Vector4() }, uLamps: { value: null }, uLampBox: { value: new THREE.Vector4() }, uNight: shared.uNight };
+/** Also notes, for each spot, the two lamps that light it most: how far off to each side, how high they hang, and their share.
+    Red: how much light falls on level ground. Green and blue: the side it comes from. Alpha: how high the ground under the lamp is. */
 export function lampLight(list, map) {
-  const [x0, z0, x1, z1] = map.box, w = Math.ceil((x1 - x0) / F), h = Math.ceil((z1 - z0) / F), sum = new Float32Array(w * h), sx = new Float32Array(w * h), sz = new Float32Array(w * h), base = new Float32Array(w * h), free = new Float32Array(RAYS + 1);
+  const [x0, z0, x1, z1] = map.box, w = Math.ceil((x1 - x0) / F), h = Math.ceil((z1 - z0) / F), sum = new Float32Array(w * h), sx = new Float32Array(w * h), sz = new Float32Array(w * h), base = new Float32Array(w * h), free = new Float32Array(RAYS + 1), best = [0, 1].map(() => ({ e: new Float32Array(w * h), to: new Uint8Array(w * h * 4) }));
   for (const l of list) {
     const K = KINDS[l.kind], X = l.x + Math.cos(l.dir) * K.out, Z = l.z + Math.sin(l.dir) * K.out, walls = map.walls.near(X, Z, FAR).filter(s => s.y0 < l.y + 2 && s.y1 > l.y + 3);
     for (let i = 0; i < RAYS; i++) { // how far it shines each way before a wall
@@ -63,11 +64,14 @@ export function lampLight(list, map) {
       const dx = X - (x0 + (i + .5) * F), dz = Z - (z0 + (j + .5) * F), d = Math.hypot(dx, dz); if (d >= FAR) continue;
       const q = (Math.atan2(-dz, -dx) / (2 * Math.PI) + 1) % 1 * RAYS, r = Math.floor(q), open = free[r] + (free[r + 1] - free[r]) * (q - r), past = Math.max(0, Math.min(1, (d - open - .8) / 1.4)), k = 1 - (d / FAR) ** 2;
       const e = K.power * (1 + (d / (K.wide ?? K.h)) ** 2) ** -1.45 * k * k * (1 - past); if (e < .002) continue; const o = j * w + i;
-      if (sum[o] && Math.abs(base[o] - l.y) > 2.5) { if (e < sum[o]) continue; sum[o] = sx[o] = sz[o] = 0; }
+      if (sum[o] && Math.abs(base[o] - l.y) > 2.5) { if (e < sum[o]) continue; sum[o] = sx[o] = sz[o] = best[0].e[o] = best[1].e[o] = 0; }
       if (!sum[o]) base[o] = l.y; sum[o] += e; const lean = e * Math.min(2, d / (K.h * .6)) / (d || 1); sx[o] += dx * lean; sz[o] += dz * lean;
+      const [A, B] = best, first = e > A.e[o]; if (first) { B.e[o] = A.e[o]; for (let c = 0; c < 3; c++) B.to[o * 4 + c] = A.to[o * 4 + c]; } const to = first ? A : e > B.e[o] ? B : null;
+      if (to) { to.e[o] = e; to.to[o * 4] = Math.round(128 + dx / FAR * 127); to.to[o * 4 + 1] = Math.round(128 + dz / FAR * 127); to.to[o * 4 + 2] = Math.round((l.y + K.h + 8) / 32 * 255); }
     }
   }
   const out = new Uint8Array(w * h * 4); for (let o = 0; o < sum.length; o++) { const s = sum[o] || 1; out[o * 4] = Math.min(255, Math.sqrt(sum[o] / (1 + sum[o] * .07) / FULL) * 255); out[o * 4 + 1] = 127.5 + sx[o] / s * 63.7; out[o * 4 + 2] = 127.5 + sz[o] / s * 63.7; out[o * 4 + 3] = Math.max(0, Math.min(255, (base[o] + 8) / 24 * 255)); }
+  best.forEach(({ e, to }, k) => { for (let o = 0; o < sum.length; o++) to[o * 4 + 3] = sum[o] ? e[o] / sum[o] * 255 : 0; const t = new THREE.DataTexture(to, w, h); t.needsUpdate = true; light[k ? 'uSecond' : 'uFirst'].value = t; });
   const t = new THREE.DataTexture(out, w, h); t.minFilter = t.magFilter = THREE.LinearFilter; t.needsUpdate = true; light.uLamps.value = t; light.uLampBox.value.set(x0, z0, 1 / (w * F), 1 / (h * F));
 }
 
@@ -79,13 +83,14 @@ export function lit(scene) {
 function shine(m) {
   const old = m.onBeforeCompile, key = m.customProgramCacheKey(); m.customProgramCacheKey = () => `${key}|lamps`;
   m.onBeforeCompile = (s, r) => {
-    old.call(m, s, r); s.uniforms.uLamps = light.uLamps; s.uniforms.uLampBox = light.uLampBox; s.uniforms.uNight = light.uNight;
+    old.call(m, s, r); s.uniforms.uLamps = light.uLamps; s.uniforms.uLampBox = light.uLampBox; s.uniforms.uNight = light.uNight; s.uniforms.uCast = light.uCast; s.uniforms.uCastAt = light.uCastAt;
     const own = /uniform[^;]*\buNight\b/.test(s.fragmentShader) ? '' : 'uniform float uNight;';
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\n${own} uniform sampler2D uLamps; uniform vec4 uLampBox;`).replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\n${own} uniform sampler2D uLamps, uCast; uniform vec4 uLampBox, uCastAt;`).replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
       if (uNight > .1) {
         vec3 lampAt = cameraPosition - vViewPosition * mat3(viewMatrix), lampN = normal * mat3(viewMatrix); vec4 lamp = texture2D(uLamps, (lampAt.xz + lampN.xz * .9 - uLampBox.xy) * uLampBox.zw);
-        float over = lampAt.y - (lamp.a * 24. - 8.); vec2 from = (lamp.gb - .5) * 4.;
-        reflectedLight.directDiffuse += material.diffuseContribution * RECIPROCAL_PI * vec3(1., .81, .56) * lamp.r * lamp.r * ${FULL}. * uNight * (max(lampN.y, 0.) * .9 + max(0., dot(lampN.xz, from)) * .8 + .12) * (1. - smoothstep(4., 10., over)) * smoothstep(-1.6, -.6, over);
+        float over = lampAt.y - (lamp.a * 24. - 8.); vec2 from = (lamp.gb - .5) * 4.; float shone = 1.;
+        if (uCastAt.w > .5 && lampN.y > .6 && over < .6) { vec2 c = (lampAt.xz - uCastAt.xy) / uCastAt.z, k = textureLod(uCast, c * .5 + .5, 1.3).rg; shone -= min(.92, k.r + k.g) * (1. - smoothstep(.82, .98, max(abs(c.x), abs(c.y)))); }
+        reflectedLight.directDiffuse += material.diffuseContribution * RECIPROCAL_PI * vec3(1., .81, .56) * shone * lamp.r * lamp.r * ${FULL}. * uNight * (max(lampN.y, 0.) * .9 + max(0., dot(lampN.xz, from)) * .8 + .12) * (1. - smoothstep(4., 10., over)) * smoothstep(-1.6, -.6, over);
       }`);
   };
 }

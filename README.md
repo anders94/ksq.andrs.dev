@@ -73,6 +73,7 @@ To make them again, put a Mapillary client token in `data/raw/mapillary.token` (
 | `src/bridges.js` | bridges, viaducts, underpasses, how trains run |
 | `src/landmarks.js` | MIT buildings modelled by hand |
 | `src/things.js` | manholes, mends, leaves, hydrants, bins, benches, signs, poles and wires |
+| `src/shadows.js` | the shadows street lamps cast after dark |
 | `src/ramps.js` | lowered kerbs at the crossings |
 | `src/lamps.js` | street lamps of five kinds, and their light on everything after dark |
 | `src/street.js` | trees, signals, parked cars, docks |

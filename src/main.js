@@ -7,6 +7,7 @@ import { landmarks } from './landmarks.js';
 import { Shops } from './shops.js';
 import { Street } from './street.js';
 import { lit } from './lamps.js';
+import { Shadows } from './shadows.js';
 import { Things, loadThings } from './things.js';
 import { Traffic } from './traffic.js';
 import { Bike } from './bike.js';
@@ -23,7 +24,7 @@ async function begin() {
   const wait = loadPhotos(), stuff = loadThings(), scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(62, 1, .06, 9000), map = await loadMap(stuff.then(t => t?.pads ?? [])), things = await stuff, photos = new Photos(await wait, map, scene, renderer, touch); await breath();
   surfaces(map); await breath(); const sky = new Sky(renderer, scene), mirror = new Mirror(renderer, scene, touch ? 128 : 256); const land_ = ground(map), haze = () => land_.userData.haze.color.copy(scene.fog.color); haze(); scene.add(land_, water(map), paint(map)); const bridges = new Bridges(map, scene, land_.userData.mat); await breath();
   const town = buildings(map); scene.add(town, landmarks(map, town.userData.mat)); await breath();
-  const street = new Street(map, scene, things), traffic = new Traffic(map, street, scene, touch ? 34 : 64, touch ? 70 : 140, touch ? 14 : 28), bike = new Bike(map, scene), sound = new Sound(); const shops = new Shops(map, scene, town.userData.mat, street); street.posts = [...bridges.posts, ...shops.posts]; new Things(things, map, scene, street, touch); lit(scene);
+  const street = new Street(map, scene, things), traffic = new Traffic(map, street, scene, touch ? 34 : 64, touch ? 70 : 140, touch ? 14 : 28), bike = new Bike(map, scene), sound = new Sound(); const shops = new Shops(map, scene, town.userData.mat, street); street.posts = [...bridges.posts, ...shops.posts]; new Things(things, map, scene, street, touch); lit(scene); const shadows = new Shadows(renderer, street, traffic, bike, touch);
 
   photos.credit($('#photos'), $('#sources'));
   // ---------------------------------------------------------------- state
@@ -123,7 +124,7 @@ async function begin() {
     const close = mode !== 'map', at = close ? bike.at : v.set(eye.x, 0, eye.z).clone(); photos.update(at, close); street.update(at, t, dt); bridges.update(dt, at);
     const near = camera.position.y > 60 ? 4 : .06; if (camera.near !== near) { camera.near = near; camera.updateProjectionMatrix(); }
     const reach = close ? 95 : Math.min(900, eye.far * .75), sc = sky.sun.shadow.camera; if (Math.abs(sc.right - reach) > reach * .1) { sc.left = sc.bottom = -reach; sc.right = sc.top = reach; sc.updateProjectionMatrix(); }
-    sky.follow(at, camera.position.y); mirror.update(at, close ? bike.y : 0, dt, [bike.group], mode === 'ride' && ratio > .85); renderer.render(scene, camera); if (mode === 'map') tags(); else if (count++ % 3 === 0) little();
+    sky.follow(at, camera.position.y); mirror.update(at, close ? bike.y : 0, dt, [bike.group], mode === 'ride' && ratio > .85); camera.updateMatrixWorld(); shadows.update(camera, close); renderer.render(scene, camera); if (mode === 'map') tags(); else if (count++ % 3 === 0) little();
   }
 
   let last = performance.now();
@@ -134,6 +135,6 @@ async function begin() {
   };
   show('map'); overlook(); street.update(new THREE.Vector3(eye.x, 0, eye.z), 0, 0, true); draw(0); $('#cover').classList.add('gone');
   renderer.setAnimationLoop(frame);
-  if (import.meta.env.DEV) window.game = { photos, shops, mirror, map, bridges, bike, sky, traffic, street, eye, camera, renderer, scene, keys, act, land, step, draw, get mode() { return mode; } };
+  if (import.meta.env.DEV) window.game = { shadows, photos, shops, mirror, map, bridges, bike, sky, traffic, street, eye, camera, renderer, scene, keys, act, land, step, draw, get mode() { return mode; } };
 }
 begin().catch(e => { console.error(e); $('#cover span').textContent = navigator.onLine === false ? 'You seem to be offline.' : `The streets could not be built: ${e.message}`; });
