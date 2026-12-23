@@ -292,13 +292,14 @@ def glass(b):
 def panes(b):
     """The windows marked by eye on a wall, each with a number of its own (0 is no window), and the same with the bars between those side by side."""
     H, W = b['im'].shape[:2]; at, whole = np.zeros((2, H, W), np.int32); n = m = 0; line = .03 * PX
-    for xs, ys, drop in told(b['wall'])['windows']:
+    for xs, ys, drop, *one in told(b['wall'])['windows']:
+        first = n
         for y0, y1 in ys:
-            for x0, x1, *many in xs:
+            for e, (x0, x1, *many) in enumerate(xs):
                 k = many[0] if many else 1; m += 1; cv2.fillPoly(whole, [np.round([[W * x, H * y + H * drop * x] for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))]).astype(np.int32)], m)
                 for i in range(k):
-                    a, c = (W * (x0 + (x1 - x0) * j / k) + d for j, d in ((i, line * (i > 0)), (i + 1, -line * (i < k - 1)))); n += 1
-                    cv2.fillPoly(at, [np.round([[a, H * y0 + H * drop * a / W], [c, H * y0 + H * drop * c / W], [c, H * y1 + H * drop * c / W], [a, H * y1 + H * drop * a / W]]).astype(np.int32)], n)
+                    a, c = (W * (x0 + (x1 - x0) * j / k) + d for j, d in ((i, line * (i > 0)), (i + 1, -line * (i < k - 1)))); own = first + e // one[0] + 1 if one else n + 1; n = max(n, own)
+                    cv2.fillPoly(at, [np.round([[a, H * y0 + H * drop * a / W], [c, H * y0 + H * drop * c / W], [c, H * y1 + H * drop * c / W], [a, H * y1 + H * drop * a / W]]).astype(np.int32)], own)
     return at, n, whole, m
 def relight(b):
     """Takes the light of the day the photo was taken out of a wall whose windows are marked: lamps behind the glass, and sun, shade and glow on the wall round it."""
@@ -315,8 +316,12 @@ def relight(b):
         """Where each number is, without searching the whole wall for it."""
         y, x = np.nonzero(at); k = at[y, x]; o = np.argsort(k, kind='stable'); return [(y[i], x[i]) for i in np.split(o, np.searchsorted(k[o], np.arange(2, n + 1))) if len(i)]
     for y, x in each(whole, m):
-        g = l[y, x]; mean = np.median(g); to = .06 * min((mean / .06) ** .35, 1.7); d = to * np.clip(g / mean, .1, 6) ** (.15 if told(b['wall']).get('mirror') and y.max() > H - 1.5 * PX else .6); hue = np.clip(v[y, x] / g[:, None], .5, 2); keep = np.where(hue[:, :1] > hue[:, 2:], .65, .3); out[y, x] = d[:, None] * (keep * hue + (1 - keep) * np.array([1.22, 1.02, .85]))
-    for y, x in each(at, n): alpha[y, x] = round(102 + 60 * dice.random() * (.6 if y.max() > H - 1.5 * PX else 1))  # when it is lit: the lower, the sooner, so that a window's edge, half wall, counts as dark
+        g = l[y, x]; mean = np.median(g); to = min(.06 * min((mean / .06) ** .35, 1.7), 2.2 * mean); d = to * np.clip(g / mean, .1, 6) ** (.15 if told(b['wall']).get('mirror') and y.max() > H - 1.5 * PX else .6); hue = np.clip(v[y, x] / g[:, None], .5, 2); keep = np.where(hue[:, :1] > hue[:, 2:], .65, .3); out[y, x] = d[:, None] * (keep * hue + (1 - keep) * np.array([1.22, 1.02, .85]))
+    # When each is lit: the lower, the sooner, so that a window's edge, half wall, counts as dark. The times are dealt out evenly, so that no wall is all dark or all lit by luck.
+    rooms = each(at, n); street = np.array([y.max() > H - 1.5 * PX for y, x in rooms], bool)
+    for low in (True, False):
+        own = np.flatnonzero(street == low); turn = (dice.permutation(len(own)) + dice.random(len(own))) / max(len(own), 1)
+        for i, t in zip(own, turn): alpha[rooms[i]] = round(102 + 60 * t * (.6 if low else 1))
     b['im'] = np.clip(255 * np.clip(out, 0, 1) ** (1 / 2.2), 0, 255).astype(np.uint8); b['alpha'] = alpha
 
 def gaps(open_):
