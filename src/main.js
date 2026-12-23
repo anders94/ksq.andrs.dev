@@ -6,6 +6,7 @@ import { Bridges } from './bridges.js';
 import { landmarks } from './landmarks.js';
 import { Shops } from './shops.js';
 import { Street } from './street.js';
+import { lit } from './lamps.js';
 import { Things, loadThings } from './things.js';
 import { Traffic } from './traffic.js';
 import { Bike } from './bike.js';
@@ -22,7 +23,7 @@ async function begin() {
   const wait = loadPhotos(), stuff = loadThings(), scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(62, 1, .06, 9000), map = await loadMap(), photos = new Photos(await wait, map, scene, renderer, touch); await breath();
   surfaces(map); await breath(); const sky = new Sky(renderer, scene), mirror = new Mirror(renderer, scene, touch ? 128 : 256); const land_ = ground(map), haze = () => land_.userData.haze.color.copy(scene.fog.color); haze(); scene.add(land_, water(map), paint(map)); const bridges = new Bridges(map, scene, land_.userData.mat); await breath();
   const town = buildings(map); scene.add(town, landmarks(map, town.userData.mat)); await breath();
-  const things = await stuff, street = new Street(map, scene, things), traffic = new Traffic(map, street, scene, touch ? 34 : 64, touch ? 70 : 140, touch ? 14 : 28), bike = new Bike(map, scene), sound = new Sound(); const shops = new Shops(map, scene, town.userData.mat, street); street.posts = [...bridges.posts, ...shops.posts]; new Things(things, map, scene, street, touch);
+  const things = await stuff, street = new Street(map, scene, things), traffic = new Traffic(map, street, scene, touch ? 34 : 64, touch ? 70 : 140, touch ? 14 : 28), bike = new Bike(map, scene), sound = new Sound(); const shops = new Shops(map, scene, town.userData.mat, street); street.posts = [...bridges.posts, ...shops.posts]; new Things(things, map, scene, street, touch); lit(scene);
 
   photos.credit($('#photos'), $('#sources'));
   // ---------------------------------------------------------------- state

@@ -17,16 +17,23 @@ from walls import HERE, MAP, RAW, Town, xz
 OUT = os.path.join(HERE, '../public/data/things.json')
 SEEN = '2017'  # older sightings may be gone
 # What Mapillary calls it: our name, how far apart two of them are at least.
-KINDS = {'object--manhole': ('manhole', 2.2), 'object--catch-basin': ('drain', 6), 'object--water-valve': ('valve', 1.5), 'object--fire-hydrant': ('hydrant', 14), 'object--trash-can': ('bin', 5),
+KINDS = {'object--street-light': ('lamp', 7), 'object--manhole': ('manhole', 2.2), 'object--catch-basin': ('drain', 6), 'object--water-valve': ('valve', 1.5), 'object--fire-hydrant': ('hydrant', 14), 'object--trash-can': ('bin', 5),
          'object--bench': ('bench', 3), 'object--support--utility-pole': ('pole', 9), 'object--junction-box': ('cabinet', 7), 'object--parking-meter': ('meter', 5), 'object--mailbox': ('mailbox', 8), 'object--bike-rack': ('rack', 2.5)}
 OSM = {('amenity', 'bench'): ('bench', 1.5), ('amenity', 'waste_basket'): ('bin', 3), ('amenity', 'recycling'): ('bin', 3), ('emergency', 'fire_hydrant'): ('hydrant', 14), ('amenity', 'post_box'): ('mailbox', 4), ('amenity', 'bicycle_parking'): ('rack', 2.5),
-       ('emergency', 'phone'): ('phone', 8), ('barrier', 'bollard'): ('bollard', .8), ('highway', 'bus_stop'): ('bus', 8), ('man_made', 'manhole'): ('manhole', 2.2), ('man_made', 'street_cabinet'): ('cabinet', 5)}
+       ('emergency', 'phone'): ('phone', 8), ('barrier', 'bollard'): ('bollard', .8), ('highway', 'bus_stop'): ('bus', 8), ('highway', 'street_lamp'): ('lamp', 4), ('man_made', 'manhole'): ('manhole', 2.2), ('man_made', 'street_cabinet'): ('cabinet', 5)}
 # The signs that are drawn, in the order of the picture in src/things.js.
 SIGNS = ['stop', 'no-entry', 'one-way-left', 'one-way-right', 'no-turn-on-red', 'pedestrians-crossing', 'no-left-turn', 'no-right-turn', 'no-u-turn', 'no-parking', 'parking-restrictions', 'maximum-speed-limit-20', 'maximum-speed-limit-25', 'maximum-speed-limit-30', 'yield', 'keep-right', 'no-heavy-goods-vehicles', 'bicycles-only']
 SAME = {'no-stopping': 'no-parking', 'no-parking-or-no-stopping': 'no-parking', 'maximum-speed-limit-35': 'maximum-speed-limit-30'}
 ARROWS = ['straight', 'left', 'right', 'split-left-or-straight', 'split-right-or-straight']
-KERB = {'hydrant': .55, 'pole': .5, 'meter': .5, 'mailbox': .75, 'bin': .75, 'cabinet': .85, 'sign': .5, 'bus': .5, 'rack': .8}  # how far behind the kerb each stands
-WIDE = {'hydrant': .25, 'pole': .2, 'meter': .12, 'mailbox': .4, 'bin': .35, 'cabinet': .55, 'sign': .1, 'bus': .1, 'rack': .5, 'bench': .85, 'phone': .3, 'bollard': .12}
+# Street lamps, and what they look like in our street photos: x, z and kind. A lamp is of the kind seen nearest on its own street.
+LAMPS = ['cobra', 'bell', 'acorn', 'saucer', 'lantern']  # in the order of src/lamps.js
+LOOKS = [[(525, -983), (535, -1030), (-1031, -655), (-976, -626), (433, -604), (457, -648), (481, -710), (-690, -492), (-636, -446), (-596, -424), (-552, -418), (-524, -384), (-1105, -103), (-944, -89), (-637, -54), (-583, -46), (-368, -45), (272, 25), (-747, 279)],
+         [(-80, -1061), (162, -1020), (752, -852), (756, -894), (727, -694), (746, -806), (-178, -438), (15, -401), (64, -411), (352, -438), (656, -388), (331, -349), (369, -362), (412, -338), (649, -318), (-228, -224), (195, -92), (215, -133), (235, -187), (629, -121), (645, -168), (-1089, -42), (-1033, 1), (-998, 36), (-956, 69), (35, 13), (199, 9), (325, 32), (366, 56), (473, 45), (-560, 489), (24, -95)],
+         [(-13, -1046), (210, -1010), (281, -996), (370, -980), (430, -971)],
+         [(-192, -109), (-183, -148), (-155, -89), (-117, -107), (-71, -140), (-15, -112), (-132, -7), (-64, 7), (-18, 4), (74, -67), (89, -3), (-423, -52)],
+         [(-516, -40)]]
+KERB = {'lamp': .6, 'hydrant': .55, 'pole': .5, 'meter': .5, 'mailbox': .75, 'bin': .75, 'cabinet': .85, 'sign': .5, 'bus': .5, 'rack': .8}  # how far behind the kerb each stands
+WIDE = {'lamp': .16, 'hydrant': .25, 'pole': .2, 'meter': .12, 'mailbox': .4, 'bin': .35, 'cabinet': .55, 'sign': .1, 'bus': .1, 'rack': .5, 'bench': .85, 'phone': .3, 'bollard': .12}
 
 def join(items, apart):
     """Sightings closer together than that are one thing, at their middle; [x, z, heading or None, times seen]."""
@@ -103,6 +110,37 @@ class Ground:
                 if self.free(o, r) and self.kerb.distance(Point(o)) > r + .1:
                     e = self.edge(o, 40); face = a if a is not None else math.atan2(e[2][1] - o[1], e[2][0] - o[0]) if e else 0; self.add(o, r); return o, face
         return None
+
+def lamps(G, raw, poles):
+    """Lamps by the kerb, on a utility pole if one is near, and beside paths: [spot, facing, kind, on a pole]."""
+    looks = []; out = {'osm': [], 'mapillary': []}; stood = []; lost = 0
+    for kind, spots in enumerate(LOOKS):
+        for p in spots: e = G.edge(p, 30); looks.append((p, G.edges[e[0]][2] if e else None, kind))
+    def look(p, name):
+        near = [(math.dist(p, q), k) for q, n, k in looks if n == name and k < 4]; return min(near)[1] if name and near and min(near)[0] < 350 else 0
+    for source in ('osm', 'mapillary'):
+        for x, z, a, times in sorted(raw[source], key=lambda i: -i[3]):
+            p = (x, z); q = Point(p)
+            if not G.inside(p): continue
+            far = G.kerb.distance(q); street = far < (6 if G.road.contains(q) else 4.5); e = G.edge(p, 22)
+            gap = (13 if source == 'osm' or times > 1 else 17) if street else 11
+            if any(math.dist(p, o) < gap * (1 if s else .8) for o, s in stood): continue
+            if street and e:
+                pole = min(poles, key=lambda o: math.dist(o[0], p), default=None)
+                if pole and math.dist(pole[0], p) < 5.5: spot, face, on = *pole, 1
+                else:
+                    c = next((c for slide in (0, 1, -1, 2, -2, 3.2, -3.2, 4.5, -4.5) if (c := G.kerbed(p, KERB['lamp'], 7, slide)) and G.free(c[0], WIDE['lamp'])), None)
+                    if not c: lost += 1; continue
+                    spot, face, on = *c, 0; G.add(spot, WIDE['lamp'])
+                if any(math.dist(spot, o) < 10 for o, _ in stood): continue
+                kind = 0 if on else look(spot, G.edges[e[0]][2])
+            else:  # beside a path; lights on walls and in yards are left out
+                c = G.free(p, WIDE['lamp']) and any(G.walkers[k].distance(q) < 6 for k in G.walks.query(q.buffer(6)))
+                if not c: lost += 1; continue
+                w = min((G.walkers[k] for k in G.walks.query(q.buffer(6))), key=lambda l: l.distance(q)); n = w.interpolate(w.project(q)); spot, face, on = p, math.atan2(n.y - z, n.x - x), 0
+                near = min((math.dist(p, o), k) for o, _, k in looks); kind = near[1] if near[1] in (2, 3) and near[0] < 90 else 4; G.add(spot, WIDE['lamp'])
+            stood.append((spot, street)); out[source].append([cm(spot[0]), cm(spot[1]), cm(face), kind, on])
+    return out, lost
 
 def heading(compass): return math.radians(compass - 90)  # from degrees east of north to the game's own: x east, z south
 def turn(a, b): return abs((a - b + math.pi) % (2 * math.pi) - math.pi)
@@ -193,6 +231,8 @@ def main():
             keep = [i for i in range(len(P)) if len(row(i)) >= 3]; at = {i: k for k, i in enumerate(keep)}; lost[n] += len(raw['mapillary'][n]) - len(keep)
             for i in keep: G.add(P[i][0], WIDE[n]); out['mapillary'][n].append([cm(P[i][0][0]), cm(P[i][0][1]), cm(P[i][1])])
             links = sorted([at[i], at[j]] for i, j in found if i in at)
+            lit, lost['lamp'] = lamps(G, {q: raw[q]['lamp'] for q in raw}, [P[i][:2] for i in keep])
+            for q in lit: out[q]['lamp'] = lit[q]
 
     # Signs, several to a post. Each faces along the street it stands on, or across it, whichever is nearer to what was seen.
     posts = []; lights = [p for p, r in G.full if r == .3][-len(G.m['signals']):]

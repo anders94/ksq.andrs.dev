@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { along, measure, rng } from './map.js';
 import { box, tube, merge, tree, leafPicture, bikeFrame, wheel, bars } from './shapes.js';
 import { shared } from './sky.js';
+import { lampLight, lampList, lampMeshes } from './lamps.js';
 import { KINDS, PAINTS, carPaint, shell, wheels } from './cars.js';
 
 const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), P = new THREE.Vector3(), S = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), C = new THREE.Color();
@@ -67,18 +68,10 @@ export class Street {
     this.cars = cars.map((c, i) => new Near(c, 65, 40, [[shell(i, true), paints[i], 1, 1], [wheels(i), alloy, 1], blob(5.4, 2.7)])); // those close by
     this.further = cars.map((c, i) => new Near(c, 260, 110, [[shell(i, false), paints[i], 1, 1], blob(5.4, 2.7)], 65));
 
-    // Lamps, on alternate sides.
-    const lamps = [], stood = new Set(), cell = (x, z) => Math.round(x) * 1e5 + Math.round(z), taken = (x, z) => { for (let i = -1; i < 2; i++) for (let j = -1; j < 2; j++) if (stood.has(cell(x + i, z + j))) return true; return false; };
+    // Lamps, and their light.
+    const stood = new Set(), cell = (x, z) => Math.round(x) * 1e5 + Math.round(z), taken = (x, z) => { for (let i = -1; i < 2; i++) for (let j = -1; j < 2; j++) if (stood.has(cell(x + i, z + j))) return true; return false; };
     if (things) for (const k of ['pole', 'hydrant', 'bin', 'cabinet', 'mailbox', 'meter', 'rack', 'bench', 'phone', 'sign', 'bus']) for (const [x, z] of things.all(k)) stood.add(cell(x, z));
-    for (const e of map.edges) for (let s = 14, k = 0; s < e.len - 8; s += 27, k++) {
-      const p = along(e, s), side = k % 2 ? 1 : -1, off = (side > 0 ? e.R : e.L) + .55, x = p.x - Math.sin(p.dir) * off * side, z = p.z + Math.cos(p.dir) * off * side;
-      if (map.inside(x, z) && !taken(x, z) && !map.paved(x, z, e.up) && !map.walls.near(x, z, .6).length) lamps.push({ x, z, y: map.level(x, z, e.up), dir: p.dir - side * Math.PI / 2, r: .16 });
-    }
-    const pool = new THREE.Mesh(new THREE.PlaneGeometry(15, 15).rotateX(-Math.PI / 2).translate(2.4, .04, 0));
-    this.poolMat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -16, uniforms: { uNight: shared.uNight },
-      vertexShader: 'varying vec2 p; void main(){ p = uv * 2. - 1.; gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.); }',
-      fragmentShader: 'varying vec2 p; uniform float uNight; void main(){ float d = max(0., 1. - length(p)); gl_FragColor = vec4(vec3(1., .74, .45) * d * sqrt(d) * uNight * .42, 1.); }' });
-    this.lamps = new Near(lamps, 300, 420, [[merge([tube([0, 0, 0], [0, 7.4, 0], .085, 0x3d4344, .05, 8), tube([0, 0, 0], [0, .7, 0], .14, 0x3d4344, .1, 8), tube([0, 7.3, 0], [2.2, 7.75, 0], .04, 0x3d4344, .03, 6), box(.62, .09, .24, 2.35, 7.76, 0, 0x3d4344)]), plain, 1], [box(.5, .03, .18, 2.35, 7.7, 0, 0xffe2b0), glow], [pool.geometry, this.poolMat]]);
+    const lamps = lampList(things, map, taken); this.lamps = lampMeshes(lamps, plain, glow); lampLight(lamps, map);
 
     // Bike docks.
     const docks = [], spare = [];
@@ -89,7 +82,7 @@ export class Street {
     this.docks = new Near(docks, 140, 200, [[merge([box(.32, .07, .74, 0, .035, 0, 0x54585b), box(.16, .78, .2, .05, .42, 0, 0x7d8488), box(.17, .1, .21, .05, .84, 0, 0x2e6fa3)]), plain, 1]]);
     const w = wheel(), whole = merge([bikeFrame(), w.clone().translate(.58, .34, 0), w.clone().translate(-.55, .34, 0), bars().translate(.42, 1, 0)]);
     this.spare = new Near(spare, 120, 140, [[whole, plain, 1]]);
-    this.near = [this.trees, this.woods, ...this.cars, ...this.further, this.lamps, this.docks, this.spare];
+    this.near = [this.trees, this.woods, ...this.cars, ...this.further, ...this.lamps, this.docks, this.spare];
     for (const n of this.near) this.group.add(...n.meshes);
 
     this.signals(plain); this.signs(); this.subway(plain);
@@ -160,7 +153,7 @@ export class Street {
   }
   /** Round things to bump into. */
   solids(x, z, y = 0) {
-    const out = [...this.trees.around(x, z, 3), ...this.lamps.around(x, z, 3), ...this.docks.around(x, z, 3), ...(this.things ?? []).flatMap(n => n.around(x, z, 3)), ...(this.posts ?? []).filter(p => Math.abs(p.x - x) < 5 && Math.abs(p.z - z) < 5)];
+    const out = [...this.trees.around(x, z, 3), ...this.lamps.flatMap(n => n.around(x, z, 3)), ...this.docks.around(x, z, 3), ...(this.things ?? []).flatMap(n => n.around(x, z, 3)), ...(this.posts ?? []).filter(p => Math.abs(p.x - x) < 5 && Math.abs(p.z - z) < 5)];
     for (const s of this.map.signals) if (Math.abs(s.px - x) < 3 && Math.abs(s.pz - z) < 3) out.push({ x: s.px, z: s.pz, y: s.y, r: .15 });
     for (const c of this.cars.flatMap(n => n.around(x, z, 5))) for (const o of [-1.35, 0, 1.35]) out.push({ x: c.x + Math.cos(c.dir) * o, z: c.z + Math.sin(c.dir) * o, y: c.y, r: .92 });
     return out.filter(o => Math.abs((o.y ?? 0) - y) < 3);
