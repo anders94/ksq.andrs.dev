@@ -3,11 +3,11 @@ import * as THREE from 'three';
 import { Heap, flat } from './city.js';
 import { box, merge, tube, ball, tint } from './shapes.js';
 
-const PLAIN = [0, 0, 0, 1], NONE = [-1, 0, 0], C = new THREE.Color();
+const PLAIN = [0, 0, 0, 1], NONE = [-1, 0, 0, 1], C = new THREE.Color();
 const BRICK = 0xa35a3a, METAL = 0x9ea5aa, YELLOW = 0xe0a92e, WHITE = 0xe9e7e1, STONE = 0xc9c2b2;
 
 export function landmarks(map, facade) {
-  const out = new THREE.Group(), heap = new Heap(['cell', 4], ['look', 3]), solid = [], metal = [], glass = [];
+  const out = new THREE.Group(), heap = new Heap(['cell', 4], ['look', 4]), solid = [], metal = [], glass = [];
   const ctx = { map, heap, solid, metal, glass, out };
   stata(ctx); porticos(ctx); green(ctx); kresge(ctx); chapel(ctx); medialab(ctx);
   const add = (g, m) => { const o = new THREE.Mesh(g, m); o.castShadow = o.receiveShadow = true; o.matrixAutoUpdate = false; out.add(o); };
@@ -25,7 +25,7 @@ function block(heap, ring, y0, y1, { style = 1, colour = BRICK, roof = 0x8d8c88,
   const up = ([x, z]) => [cx + (x - cx) * co - (z - cz) * si + lean[0], cz + (x - cx) * si + (z - cz) * co + lean[1]], col = new THREE.Color(colour), top = new THREE.Color(roof);
   r.forEach((a, i) => {
     const b = r[(i + 1) % r.length], A = up(a), B = up(b), d = Math.hypot(b[0] - a[0], b[1] - a[1]); if (d < .05) return;
-    const n = new THREE.Vector3(a[0] - b[0], 0, a[1] - b[1]).cross(new THREE.Vector3(A[0] - a[0], y1 - y0, A[1] - a[1])).normalize(), k = d < 1.5 || blind.includes(area > 0 ? i : r.length - 1 - i) ? 0 : Math.max(1, Math.round(d / bay)), w = k ? d / k : 0, look = [style, seed, lift];
+    const n = new THREE.Vector3(a[0] - b[0], 0, a[1] - b[1]).cross(new THREE.Vector3(A[0] - a[0], y1 - y0, A[1] - a[1])).normalize(), k = d < 1.5 || blind.includes(area > 0 ? i : r.length - 1 - i) ? 0 : Math.max(1, Math.round(d / bay)), w = k ? d / k : 0, look = [style, seed, lift, 0];
     if (n.x * (b[1] - a[1]) - n.z * (b[0] - a[0]) < 0) n.negate();
     heap.quad(heap.v(b[0], y0, b[1], ...n, col, [k, 0, w, fh], look), heap.v(a[0], y0, a[1], ...n, col, [0, 0, w, fh], look), heap.v(A[0], y1, A[1], ...n, col, [0, floors, w, fh], look), heap.v(B[0], y1, B[1], ...n, col, [k, floors, w, fh], look));
   });
