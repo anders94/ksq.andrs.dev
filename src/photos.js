@@ -31,13 +31,14 @@ export class Photos {
     };
     for (const [k, c] of Object.entries(data.tones)) map.buildings[k].c = parseInt(c.slice(1), 16); // the floors above match
     this.joins(scene); data.sheets.forEach(([name, w, h, row], i) => {
-      const P = [], N = [], U = [], I = [], mid = [0, 0]; const mine = data.pieces.filter(p => p[0] === i);
-      for (const [, ax, az, bx, bz, y0, y1, x, y, pw, ph] of mine) {
+      const P = [], N = [], U = [], I = [], K = [], mid = [0, 0]; const mine = data.pieces.filter(p => p[0] === i);
+      for (const [, ax, az, bx, bz, y0, y1, x, y, pw, ph, , home, , marked] of mine) {
         const l = Math.hypot(bx - ax, bz - az), nx = -(bz - az) / l, nz = (bx - ax) / l, at = P.length / 3, o = .03; mid[0] += (ax + bx) / 2 / mine.length; mid[1] += (az + bz) / 2 / mine.length;
-        for (const [X, Z, Y, u, v] of [[ax, az, y0, x, y + ph], [bx, bz, y0, x + pw, y + ph], [bx, bz, y1, x + pw, y], [ax, az, y1, x, y]]) { P.push(X + nx * o, Y, Z + nz * o); N.push(nx, 0, nz); U.push(u / w, v / h); }
+        for (const [X, Z, Y, u, v] of [[ax, az, y0, x, y + ph], [bx, bz, y0, x + pw, y + ph], [bx, bz, y1, x + pw, y], [ax, az, y1, x, y]]) { P.push(X + nx * o, Y, Z + nz * o); N.push(nx, 0, nz); U.push(u / w, v / h); K.push(marked ? 1 + home * .618 % 1 : 0); // a building's lamps are alike
+          }
         I.push(at, at + 1, at + 2, at, at + 2, at + 3);
       }
-      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2)); g.setIndex(I);
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2)); g.setAttribute('marked', new THREE.Float32BufferAttribute(K, 1)); g.setIndex(I);
       const far = new THREE.Vector4(0, row / data.small[1], 1, h / 8 / data.small[1]), at = { value: far.clone() }, mesh = new THREE.Mesh(g, skin(data.texture, at)); mesh.receiveShadow = true; mesh.matrixAutoUpdate = false; scene.add(mesh);
       this.sheets.push({ name, mesh, at, far, mid, sharp: null, state: 'far' });
     });
@@ -69,18 +70,21 @@ export class Photos {
 
 function skin(map, at) {
   const m = new THREE.MeshStandardMaterial({ map, roughness: .85, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
-  m.customProgramCacheKey = () => 'photo';
+  m.customProgramCacheKey = () => 'photo2';
   m.onBeforeCompile = s => {
     Object.assign(s.uniforms, shade, { uAt: at, uNight: shared.uNight });
-    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vAt; varying vec3 vN;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvAt = position; vN = normal;');
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vAt; varying vec3 vN; uniform vec4 uAt; uniform float uNight; ${NOISE} ${SURFACE} ${MIRROR} float glass;`)
-      .replace('#include <map_fragment>', `vec4 shot = texture2D(map, uAt.xy + vMapUv * uAt.zw); if (shot.a < .45) discard;
-        glass = clamp((1. - shot.a) * 3., 0., 1.) * smoothstep(.45, .6, shot.a); diffuseColor.rgb = shot.rgb;`)
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float marked; varying vec3 vAt; varying vec3 vN; varying float vMarked;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvAt = position; vN = normal; vMarked = marked;');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vAt; varying vec3 vN; varying float vMarked; uniform vec4 uAt; uniform float uNight; ${NOISE} ${SURFACE} ${MIRROR} float glass;`)
+      .replace('#include <map_fragment>', `vec4 shot = texture2D(map, uAt.xy + vMapUv * uAt.zw); if (shot.a < (vMarked > .5 ? .2 : .45)) discard;
+        glass = clamp((1. - shot.a) * 3., 0., 1.) * (vMarked > .5 ? 1. : smoothstep(.45, .6, shot.a)); diffuseColor.rgb = shot.rgb;`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(.85, .16, glass);')
-      // Some windows are lit after dark.
+      // Some windows are lit after dark. Where they are marked, each has its own turn, in the picture's alpha.
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         vec3 side = normalize(cross(vec3(0., 1., 0.), vN)); vec2 pane = floor(vec2(dot(vAt, side) / 3.1, vAt.y / 3.7)); float lit = step(vAt.y < 4.5 ? .25 : .55, h21(pane + 7.));
-        totalEmissiveRadiance += uNight * glass * lit * min(shot.rgb, .22) * vec3(1.7, 1.4, 1.05);`)
+        if (vMarked > .5) {
+          float turn = clamp((shot.a - .4) / .237, 0., 1.), on = smoothstep(turn - .02, turn + .02, uNight * .56 - .02), room = dot(shot.rgb, vec3(.21, .72, .07));
+          totalEmissiveRadiance += on * glass * clamp(pow(room / .06, 1.5), .12, 2.6) * (.7 + .5 * fract(turn * 17.)) * mix(vec3(.25, .165, .075), vec3(.225, .19, .125), step(1.55, vMarked));
+        } else totalEmissiveRadiance += uNight * glass * lit * min(shot.rgb, .22) * vec3(1.7, 1.4, 1.05);`)
       .replace('#include <aomap_fragment>', `#include <aomap_fragment>
         vec3 shut = shutIn(vAt.xz + vN.xz * 5.); float open = 1. - smoothstep(.1, .8, shut.r) * .22 * exp(-vAt.y / 16.); reflectedLight.indirectDiffuse *= open; reflectedLight.indirectSpecular *= open;
         if (glass > .01 && uMirror.x > .01) { vec3 out_ = normalize(vAt - cameraPosition), r = reflect(out_, vN); float F = .05 + .8 * pow(1. - clamp(-dot(out_, vN), 0., 1.), 5.); reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, street(vAt, r) * F, glass * uMirror.x); }`);

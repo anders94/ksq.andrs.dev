@@ -42,7 +42,7 @@ To make them again, put a Mapillary client token in `data/raw/mapillary.token` (
     data/raw/venv/bin/python tools/photos_bake.py join                     # puts all parts in the game
 
 - The parts of the map are listed in `tools/photos_walls.json`. `join` replaces all the pictures, from every part baked so far.
-- `tools/photos_walls.json` has what was settled by eye: walls to keep drawn, the best photos of a wall, where to trim.
+- `tools/photos_walls.json` has what was settled by eye: walls to keep drawn, the best photos of a wall, where to trim. Where a wall has its `windows` marked, `join` takes the light of the day out of the photo, and each window is lit by itself at night.
 - `tools/photos_fit.py` moves the cameras until all photos of a wall agree. That takes over a minute; the result is kept in `data/raw/mapillary/fit_*.json`.
 - `public/photos/LICENSE.txt` has the licence. The logo and link on screen are a condition of using the photos.
 - Without `public/data/photos.json` every wall is drawn, as before.

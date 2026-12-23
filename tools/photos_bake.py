@@ -5,7 +5,7 @@
     photos_bake.py views NAME views.jpg     the best photos of each wall in it, to choose from
     photos_bake.py join                     puts all the finished parts in the game
 
-Writes public/photos/*.webp and public/data/photos.json. In the pictures' alpha 0 is open, 255 wall and 170 glass.
+Writes public/photos/*.webp and public/data/photos.json. In the pictures' alpha 0 is open, 255 wall and 170 glass; where windows are marked, 102 to 162 is glass, by when it is lit at night.
 """
 import base64, concurrent.futures as cf, functools, json, math, os, pickle, re, sys, time
 import cv2, numpy as np
@@ -254,7 +254,8 @@ def cut(done):
             for y0, y1, ya, yb, px in ((0, s.first, mid, H, PX), (s.first, s.top, 0, mid, HIGH))[0 if told(b['wall']).get('ground', 1) else 1:]:
                 if yb - ya < 8: continue
                 im = b['im'][ya:yb, x0:x1]; im = im if px == PX else cv2.resize(im, None, fx=px / PX, fy=px / PX, interpolation=cv2.INTER_AREA)
-                out.append(dict(a=s.a + s.u * s.l * k / n, b=s.a + s.u * s.l * (k + 1) / n, y0=y0, y1=y1, px=px, im=im, open=np.zeros(im.shape[:2], bool), dull=(k + .5) / n < told(b['wall']).get('dull', 0), ids=b['ids'], building=b['wall']['building'], street=b['wall']['street']))
+                al = b.get('alpha'); al = None if al is None else cv2.resize(al[ya:yb, x0:x1], im.shape[1::-1], interpolation=cv2.INTER_NEAREST)
+                out.append(dict(alpha=al, a=s.a + s.u * s.l * k / n, b=s.a + s.u * s.l * (k + 1) / n, y0=y0, y1=y1, px=px, im=im, open=np.zeros(im.shape[:2], bool), dull=(k + .5) / n < told(b['wall']).get('dull', 0), ids=b['ids'], building=b['wall']['building'], street=b['wall']['street']))
         # Where a photo stops part of the way along or up a wall, a pilaster or a ledge covers the join.
         hue = lambda g: '#%02x%02x%02x' % tuple(int(v * .8) for v in np.median(g.reshape(-1, 3), 0)[::-1]); at = lambda t: [round(float(v), 2) for v in s.a + s.u * s.l * t]
         for k in kept:
@@ -288,6 +289,36 @@ def glass(b):
     v = smooth(b['im'], b['px'] / 16); l = v.mean(-1); wall = np.percentile(l, 70); blue = v[..., 0] - v[..., 2]; m = (np.clip((.62 * wall - l) / (.16 * wall + 1), 0, 1) + np.clip((blue - 12) / 14, 0, 1)).clip(0, 1)
     return cv2.morphologyEx(smooth(m, b['px'] / 14), cv2.MORPH_OPEN, np.ones((max(3, b['px'] // 5),) * 2))
 
+def panes(b):
+    """The windows marked by eye on a wall, each with a number of its own (0 is no window), and the same with the bars between those side by side."""
+    H, W = b['im'].shape[:2]; at, whole = np.zeros((2, H, W), np.int32); n = m = 0; line = .03 * PX
+    for xs, ys, drop in told(b['wall'])['windows']:
+        for y0, y1 in ys:
+            for x0, x1, *many in xs:
+                k = many[0] if many else 1; m += 1; cv2.fillPoly(whole, [np.round([[W * x, H * y + H * drop * x] for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))]).astype(np.int32)], m)
+                for i in range(k):
+                    a, c = (W * (x0 + (x1 - x0) * j / k) + d for j, d in ((i, line * (i > 0)), (i + 1, -line * (i < k - 1)))); n += 1
+                    cv2.fillPoly(at, [np.round([[a, H * y0 + H * drop * a / W], [c, H * y0 + H * drop * c / W], [c, H * y1 + H * drop * c / W], [a, H * y1 + H * drop * a / W]]).astype(np.int32)], n)
+    return at, n, whole, m
+def relight(b):
+    """Takes the light of the day the photo was taken out of a wall whose windows are marked: lamps behind the glass, and sun, shade and glow on the wall round it."""
+    if b['im'] is None or 'windows' not in told(b['wall']): return
+    at, n, whole, m = panes(b); v = LIGHT(b['im']) + .002; l = v @ np.array([.07, .72, .21]); wall = whole == 0; H = at.shape[0]; k = 6 / PX
+    # The wall: what changes slowly along it is mostly light, not paint.
+    w = small(wall, k); s = 2.2 * 6; near = smooth(w, s); mid = np.median(np.log(v[wall][::23]), 0); f = np.dstack([smooth(small(np.log(v[..., c]) * wall, k), s) / np.maximum(near, .02) - mid[c] for c in range(3)]); one = f.mean(2, keepdims=True)
+    f = .5 * np.clip(one, -.8, .8) + .4 * np.clip(f - one, -.25, .25); f *= np.clip(near / .15, 0, 1)[..., None]; out = v * np.exp(-cv2.resize(f.astype(np.float32), at.shape[::-1], interpolation=cv2.INTER_LINEAR))
+    # The glass: alike by day whether or not a lamp was on, but keeping its blinds, bars and rooms.
+    alpha = np.full(at.shape, 255, np.uint8); dice = np.random.default_rng(b['wall']['building'] * 1000 + int(abs(b['wall']['a'][0])) % 1000)
+    if told(b['wall']).get('warm'):  # taken at dusk: the glow on the frames goes too
+        rim = wall & (cv2.dilate((~wall).astype(np.uint8), np.ones((PX // 2 + 1,) * 2, np.uint8)) > 0); base = np.exp(mid); lum = base @ np.array([.07, .72, .21]); lit = rim * np.clip((l / lum - 1.1) / .5, 0, 1) * np.clip((v[..., 2] / v[..., 0] / (base[2] / base[0]) - 1.1) / .4, 0, 1); out = out * (1 - lit[..., None]) + base * .8 * lit[..., None]
+    def each(at, n):
+        """Where each number is, without searching the whole wall for it."""
+        y, x = np.nonzero(at); k = at[y, x]; o = np.argsort(k, kind='stable'); return [(y[i], x[i]) for i in np.split(o, np.searchsorted(k[o], np.arange(2, n + 1))) if len(i)]
+    for y, x in each(whole, m):
+        g = l[y, x]; mean = np.median(g); to = .06 * min((mean / .06) ** .35, 1.7); d = to * np.clip(g / mean, .1, 6) ** (.15 if told(b['wall']).get('mirror') and y.max() > H - 1.5 * PX else .6); hue = np.clip(v[y, x] / g[:, None], .5, 2); keep = np.where(hue[:, :1] > hue[:, 2:], .65, .3); out[y, x] = d[:, None] * (keep * hue + (1 - keep) * np.array([1.22, 1.02, .85]))
+    for y, x in each(at, n): alpha[y, x] = round(102 + 60 * dice.random() * (.6 if y.max() > H - 1.5 * PX else 1))  # when it is lit: the lower, the sooner, so that a window's edge, half wall, counts as dark
+    b['im'] = np.clip(255 * np.clip(out, 0, 1) ** (1 / 2.2), 0, 255).astype(np.uint8); b['alpha'] = alpha
+
 def gaps(open_):
     """Where a piece is open, as pairs of 0 to 1 along it."""
     e = np.flatnonzero(np.diff(np.concatenate(([0], open_.astype(int), [0])))); return [round(float(v) / len(open_), 3) for v in e]
@@ -295,28 +326,28 @@ def gaps(open_):
 SIDE, CELL = 2048, 130
 def save(town, done, images):
     """Sheets of pieces by map square, and the list of where each goes."""
-    os.makedirs(PUBLIC + '/photos', exist_ok=True); on = [b for b in done if b['im'] is not None]; squares = {}; out, names = [], []; ids = sorted({i for b in on for i in b['ids']}); total = 0
+    os.makedirs(PUBLIC + '/photos', exist_ok=True); on = [b for b in done if b['im'] is not None]; squares = {}; out, names = [], []; ids = sorted({i for b in on for i in b['ids']}); pens, jobs = cf.ThreadPoolExecutor(4), []
     for b in on: m = (b['a'] + b['b']) / 2; squares.setdefault((math.floor(m[0] / CELL), math.floor(m[1] / CELL)), []).append(b)
     small = []
     for (i, j), bs in sorted(squares.items()):
         page = None
         def close():
-            nonlocal total
             if page is None: return
-            name = f'{i}_{j}_{len([n for n in names if n[0].startswith(f"{i}_{j}_")])}'; h = min(SIDE, 2 ** math.ceil(math.log2(max(page['y'] + page['row'], 64)))); cv2.imwrite(f'{PUBLIC}/photos/{name}.webp', page['g'][:h], [cv2.IMWRITE_WEBP_QUALITY, 80]); total += os.path.getsize(f'{PUBLIC}/photos/{name}.webp')
+            name = f'{i}_{j}_{len([n for n in names if n[0].startswith(f"{i}_{j}_")])}'; h = min(SIDE, 2 ** math.ceil(math.log2(max(page['y'] + page['row'], 64)))); jobs.append(pens.submit(cv2.imwrite, f'{PUBLIC}/photos/{name}.webp', page['g'][:h], [cv2.IMWRITE_WEBP_QUALITY, 80]))
             names.append([name, SIDE, h]); out.extend(page['list']); small.append(cv2.resize(page['g'][:h], (SIDE // 8, h // 8), interpolation=cv2.INTER_AREA))
         for b in sorted(bs, key=lambda b: -b['im'].shape[0]):
-            g = np.dstack([b['im'], np.where(b['open'], 2, 255 - 85 * glass(b) * (not b['dull'])).astype(np.uint8)]); g = cv2.copyMakeBorder(g, 6, 6, 6, 6, cv2.BORDER_REPLICATE); h, w = g.shape[:2]
+            g = np.dstack([b['im'], b['alpha'] if b['alpha'] is not None else np.where(b['open'], 2, 255 - 85 * glass(b) * (not b['dull'])).astype(np.uint8)]); g = cv2.copyMakeBorder(g, 6, 6, 6, 6, cv2.BORDER_REPLICATE); h, w = g.shape[:2]
             if page is not None and page['x'] + w > SIDE: page.update(x=0, y=page['y'] + page['row'], row=0)
             if page is None or page['y'] + h > SIDE: close(); page = dict(g=np.full((SIDE, SIDE, 4), (90, 90, 90, 2), np.uint8), x=0, y=0, row=0, list=[], n=0)
             page['g'][page['y']:page['y'] + h, page['x']:page['x'] + w] = g
-            page['list'].append([len(names), *[round(float(v), 2) for v in (*b['a'], *b['b'], b['y0'], b['y1'])], page['x'] + 6, page['y'] + 6, w - 12, h - 12, gaps(b['open'][0]), b['building'], [ids.index(k) for k in b['ids']]]); page['x'] += w; page['row'] = max(page['row'], h)
+            page['list'].append([len(names), *[round(float(v), 2) for v in (*b['a'], *b['b'], b['y0'], b['y1'])], page['x'] + 6, page['y'] + 6, w - 12, h - 12, gaps(b['open'][0]), b['building'], [ids.index(k) for k in b['ids']], int(b['alpha'] is not None)]); page['x'] += w; page['row'] = max(page['row'], h)
         close()
+    assert all(j.result() for j in jobs); total = sum(os.path.getsize(f'{PUBLIC}/photos/{n[0]}.webp') for n in names)
     wide = np.zeros((sum(s.shape[0] for s in small), SIDE // 8, 4), np.uint8); y = 0; rows = []
     for s in small: wide[y:y + len(s)] = s; rows.append(y); y += len(s)
     cv2.imwrite(f'{PUBLIC}/photos/small.webp', wide, [cv2.IMWRITE_WEBP_QUALITY, 70]); tone = {}
     # The drawn floors above take the photos' shade, unless those show only the foot of a tower.
-    for k in {b['building'] for b in on if max(c['y1'] for c in on if c['building'] == b['building']) > .4 * town.buildings[b['building']]['h']}: p = np.vstack([b['im'][~b['open']].reshape(-1, 3)[::97] for b in on if b['building'] == k and (b['y0'] > 0 or not any(c['y0'] > 0 for c in on if c['building'] == k))]); l = p.mean(1); p = p[(l >= np.percentile(l, 45)) & (l <= np.percentile(l, 90))]; tone[k] = '#%02x%02x%02x' % tuple(int(v) for v in np.median(p, 0)[::-1])
+    for k in {b['building'] for b in on if max(c['y1'] for c in on if c['building'] == b['building']) > .4 * town.buildings[b['building']]['h']}: p = np.vstack([b['im'][~b['open'] if b['alpha'] is None else b['alpha'] == 255].reshape(-1, 3)[::97] for b in on if b['building'] == k and (b['y0'] > 0 or not any(c['y0'] > 0 for c in on if c['building'] == k))]); l = p.mean(1); p = p[(l >= np.percentile(l, 45)) & (l <= np.percentile(l, 90))]; tone[k] = '#%02x%02x%02x' % tuple(int(v) for v in np.median(p, 0)[::-1])
     who = [[k, images[k]['creator']['username'], time.gmtime(images[k]['captured_at'] / 1000).tm_year] for k in ids]
     with open(f'{PUBLIC}/data/photos.json', 'w') as f: json.dump(dict(licence='CC BY-SA 4.0, Mapillary contributors; changed: flattened, joined, recoloured', sheets=[n + [y] for n, y in zip(names, rows)], small=[SIDE // 8, len(wide)], pieces=out, joins=JOINS, tones=tone, sources=who), f, separators=(',', ':'))
     for f in os.listdir(f'{PUBLIC}/photos'):  # sheets of an earlier run
@@ -353,7 +384,7 @@ def finish(name, path=None):
     l = sum(b['w'].l for b in done); off = [o for b in done for o in b.get('off', [])]; print(f"{name}: {round(time.time() - t)} s; {sum(b['w'].l for b in done if b['im'] is not None) / l:.0%} of {l:.0f} m of wall gets photos, which differ by {np.median(off or [0]) * 100:.0f} cm (middle) before the last fitting")
     for n, b in enumerate(done): b['name'] = f"{n} ({(b['wall']['a'][0] + b['wall']['b'][0]) / 2:.0f},{(b['wall']['a'][1] + b['wall']['b'][1]) / 2:.0f}) {b['w'].l:.0f}m"
     with open(f'{DIR}/part_{name}.pkl', 'wb') as f: pickle.dump(done, f)
-    if path: even(done); trim(done); sheet(done, path)
+    if path: even(done); trim(done); [relight(b) for b in done]; sheet(done, path)
 def views(name, path, most=7):
     town, walls, photos, deep = part(name); rows = []
     for n, w in enumerate(walls):
@@ -378,7 +409,7 @@ def join():
         if not told(b['wall']).get('skip'): once.setdefault((*np.round(b['wall']['a'], 1), *np.round(b['wall']['b'], 1)), b)
     done = [b for b in done if any(b is o for o in once.values())]
     with open(f'{DIR}/images.json') as f: images = {i['id']: i for i in json.load(f)}
-    even(done); trim(done); save(Town(), cut(done), images)
+    even(done); trim(done); [relight(b) for b in done]; save(Town(), cut(done), images)
 
 if __name__ == '__main__':
     cv2.setNumThreads(1); what = {'part': finish, 'views': views, 'join': join}.get(sys.argv[1] if len(sys.argv) > 1 else '')
