@@ -1,7 +1,7 @@
-# Ride a bike through Kendall Square
+# Ride a bike through Kendall / MIT
 
-Fly over Cambridge, land on a bike and ride anywhere around Kendall Square. Modelled on
-[Ride a bike through New York](https://bikenyc.netlify.app); the code and art here are new, the map is Kendall's own.
+Fly over Cambridge, land on a bike and ride anywhere around Kendall Square and the whole MIT campus. Modelled on
+[Ride a bike through New York](https://bikenyc.netlify.app); the code and art here are new, the map is Cambridge's own.
 
     npm install
     npm run dev      # play
@@ -16,7 +16,7 @@ Fly over Cambridge, land on a bike and ride anywhere around Kendall Square. Mode
     data/raw/venv/bin/python tools/models.py       # the surveyed 3D buildings
     data/raw/venv/bin/python tools/build_map.py
 
-It covers Mass Ave to Charles Circle and the Boston shore to O'Brien Highway. The box and the list of places
+It covers the BU Bridge to Charles Circle and the Boston shore to Central Square and O'Brien Highway, about 3.6 by 2.3 km: all of MIT and a little beyond. Streets that go on past the edge are cut there. The box and the list of places
 to fly to are near the top and the end of `tools/build_map.py`.
 
 - Streets, building parts, trees, signals, docks: © OpenStreetMap contributors, ODbL 1.0. The map file is offered under the same licence.
@@ -25,11 +25,12 @@ to fly to are near the top and the end of `tools/build_map.py`.
 - Most building shapes in Cambridge: the city's [3D model](https://www.cambridgema.gov/GIS/3D/3ddata) (CyberCity 3D, from 2010 to 2021 flights), published "as is" with no licence named.
 - Streets are drawn level, so `tools/models.py` brings down buildings the survey starts above them (MIT Sloan stands 3.3 m up), and turns round walls that face into their own building. Openings over 2.6 m, such as skybridges and passages, are left.
 - Shops and mapped entrances: OpenStreetMap, so the names are real but the look of each front is made up. Most house doors are guessed: one each, facing the nearest street.
+- West of Mass Ave the shops and the small things OpenStreetMap knows are still missing: its server could not be reached when the map was widened. `npm run fetch`, then `build_map.py`, `things.py` and `photos_bake.py join`, fills them in.
 - Kerbs, sidewalks, building heights, street trees: City of Cambridge GIS, PDDL 1.0.
 
 ## Street photos
 
-Many walls on Main, Third, First, Binney, Ames, Vassar and Cambridge Streets, Broadway and Massachusetts Avenue show real photos from [Mapillary](https://www.mapillary.com), CC BY-SA 4.0. The finished pictures are checked in.
+Many walls on Main, Third, First, Binney, Ames, Vassar and Cambridge Streets, Broadway and Massachusetts Avenue, and on the streets of the MIT campus, show real photos from [Mapillary](https://www.mapillary.com), CC BY-SA 4.0. The finished pictures are checked in.
 To make them again, put a Mapillary client token in `data/raw/mapillary.token` (never checked in) and run, with the part of the map as x0 z0 x1 z1 in metres:
 
     data/raw/venv/bin/pip install opencv-python-headless
@@ -70,7 +71,7 @@ To make them again, put a Mapillary client token in `data/raw/mapillary.token` (
 | `src/shops.js` | shopfronts, awnings, tables, doors |
 | `src/photos.js` | street photos on the walls |
 | `src/surface.js` | brick, concrete and asphalt pictures, soft shade, window reflections |
-| `src/bridges.js` | bridges, viaducts, underpasses, how trains run |
+| `src/bridges.js` | bridges, viaducts, underpasses, the freight track, how trains run |
 | `src/landmarks.js` | MIT buildings modelled by hand |
 | `src/things.js` | manholes, mends, leaves, hydrants, bins, benches, signs, poles and wires |
 | `src/shadows.js` | the shadows street lamps cast after dark |

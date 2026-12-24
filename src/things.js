@@ -1,7 +1,7 @@
 // The small things of a street, where they really are (tools/things.py): manholes, drains, mended asphalt, dirt and leaves
 // in the gutter, hydrants, bins, benches, signs, poles and their wires.
 import * as THREE from 'three';
-import { Heap, NOISE, finer } from './city.js';
+import { Heap, NOISE, finer, squares } from './city.js';
 import { ball, bend, box, cycle, merge, tint, tube, wheel } from './shapes.js';
 import { along, measure, rng, WALK } from './map.js';
 import { Near } from './street.js';
@@ -92,7 +92,7 @@ export class Things {
       if (vLook.x < .5) { // a mend: older ones have paled, new ones are black, and tar seals the seam
         vec2 e = vAt.zw - abs(vAt.xy); float d = min(e.x, e.y) + (vn(p * 7.) - .5) * .03, in_ = smoothstep(0., .015 + px, d), old = vLook.y;
         f = mix(.5, mix(.27, .6, old) + (vn(p * 31.) - .5) * .07 * fine + (vn(p * 1.7) - .5) * .06, in_); f *= 1. - .3 * (1. - smoothstep(.02, .035 + px, abs(d - .035))) * (1. - smoothstep(.03, .15, px)) * step(.25, fract(old * 7.));
-      } else { float r = length(vAt.xy) / vAt.z + (vn(p * 5. + vLook.y * 40.) - .5) * .7; f = .5 - .2 * (1. - smoothstep(.15, .9, r)) * (.5 + vLook.y * .5); }`)); s.renderOrder = .5; s.matrixAutoUpdate = false; this.group.add(s);
+      } else { float r = length(vAt.xy) / vAt.z + (vn(p * 5. + vLook.y * 40.) - .5) * .7; f = .5 - .2 * (1. - smoothstep(.15, .9, r)) * (.5 + vLook.y * .5); }`)); s.renderOrder = .5; this.group.add(squares(s));
   }
 
   /** Grit and the last leaves, along every kerb. */
@@ -108,7 +108,7 @@ export class Things {
       }
     }
     const geo = new THREE.BufferGeometry(); for (const [k, a, d] of [['position', p, 3], ['at', at, 4], ['look', look, 2]]) geo.setAttribute(k, new THREE.Float32BufferAttribute(a, d)); geo.setIndex(idx);
-    const m = new THREE.Mesh(geo, tone('float f = .5 - .2 * pow(clamp(1. - vAt.y, 0., 1.), 1.6) * (.45 + .8 * vn(p * 2.3)) - .05 * (1. - vAt.y) * fine * (vn(p * 43.) - .5);')); m.renderOrder = .6; m.matrixAutoUpdate = false; this.group.add(m);
+    const m = new THREE.Mesh(geo, tone('float f = .5 - .2 * pow(clamp(1. - vAt.y, 0., 1.), 1.6) * (.45 + .8 * vn(p * 2.3)) - .05 * (1. - vAt.y) * fine * (vn(p * 43.) - .5);')); m.renderOrder = .6; this.group.add(squares(m));
     geo.setAttribute('normal', new THREE.Float32BufferAttribute(p.map((_, i) => i % 3 === 1 ? 1 : 0), 3));
     const leaves = new THREE.MeshStandardMaterial({ roughness: .95, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -10 });
     leaves.onBeforeCompile = s => {
@@ -119,7 +119,7 @@ export class Things {
           float on = step(r, heap * .75 + .012) * (1. - smoothstep(.3, .36 + px * 9., length(f * vec2(1., 1.9)))); c = mix(c, mix(vec3(.2, .085, .03), vec3(.3, .19, .055), h21(i + 5.)) * (.55 + h21(i + 9.) * .6), on); a = max(a, on); }
         float far = smoothstep(.02, .06, px); diffuseColor = vec4(mix(c, vec3(.2, .11, .04), far), mix(a, heap * .4, far) * .95); if (diffuseColor.a < .02) discard;`);
     };
-    const o = new THREE.Mesh(geo, leaves); o.receiveShadow = true; o.renderOrder = 1.3; o.matrixAutoUpdate = false; this.group.add(o);
+    const o = new THREE.Mesh(geo, leaves); o.receiveShadow = true; o.renderOrder = 1.3; this.group.add(squares(o));
   }
 
   /** Wires hang between poles as ribbons turned to the eye; far off they stay a pixel wide and fade instead. */

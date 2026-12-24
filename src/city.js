@@ -15,7 +15,7 @@ export class Heap {
   constructor(...extra) { this.p = []; this.n = []; this.c = []; this.i = []; this.extra = extra; for (const [k] of extra) this[k] = []; this.count = 0; }
   v(x, y, z, nx, ny, nz, c, ...e) {
     this.p.push(x, y, z); this.n.push(nx, ny, nz); this.c.push(c.r, c.g, c.b);
-    this.extra.forEach(([k], j) => this[k].push(...e[j])); return this.count++;
+    for (let j = 0; j < e.length; j++) { const to = this[this.extra[j][0]], q = e[j]; if (q.length === 4) to.push(q[0], q[1], q[2], q[3]); else to.push(...q); } return this.count++;
   }
   quad(a, b, c, d) { this.i.push(a, b, c, a, c, d); }
   mesh(mat) {
@@ -25,6 +25,21 @@ export class Heap {
     g.setIndex(this.i); g.computeBoundingSphere();
     return new THREE.Mesh(g, mat);
   }
+}
+
+/** Cuts a mesh that covers the whole map into squares, so that only those in view are drawn. They share its corners. */
+export function squares(mesh, size = 320) {
+  const g = mesh.geometry, p = g.attributes.position.array, idx = g.index.array, cells = new Map(), out = new THREE.Group();
+  for (let i = 0; i < idx.length; i += 3) {
+    const a = idx[i] * 3, b = idx[i + 1] * 3, c = idx[i + 2] * 3, k = Math.floor((p[a] + p[b] + p[c]) / 3 / size) * 1009 + Math.floor((p[a + 2] + p[b + 2] + p[c + 2]) / 3 / size);
+    let l = cells.get(k); if (!l) cells.set(k, l = []); l.push(idx[i], idx[i + 1], idx[i + 2]);
+  }
+  for (const l of cells.values()) {
+    const part = new THREE.BufferGeometry(), box = new THREE.Box3(), v = new THREE.Vector3(); for (const k in g.attributes) part.setAttribute(k, g.attributes[k]); part.setIndex(l);
+    for (const i of l) box.expandByPoint(v.fromArray(p, i * 3)); part.boundingBox = box; part.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
+    const m = new THREE.Mesh(part, mesh.material); m.castShadow = mesh.castShadow; m.receiveShadow = mesh.receiveShadow; m.renderOrder = mesh.renderOrder; m.matrixAutoUpdate = false; out.add(m);
+  }
+  return out;
 }
 
 /** Triangles for an area with holes, all facing up. */
@@ -40,18 +55,20 @@ function flat(rings) {
 
 /** Cuts the triangles smaller wherever their edges cross a slope, and calls out with each. Edges are judged by
     themselves, so two triangles that share one cut it alike and no gap opens between them. */
-function tess(pts, tri, steep, out) {
+function tess(pts, tri, steep, out, bend = () => 0) {
   const go = (a, b, c, n) => {
-    const e = [[a, b, c], [b, c, a], [c, a, b]].map(([p, q, r]) => [Math.hypot(p[0] - q[0], p[1] - q[1]), p, q, r]).filter(([l, p, q]) => l > 5 && steep(p, q)).sort((p, q) => q[0] - p[0])[0];
+    const e = [[a, b, c], [b, c, a], [c, a, b]].map(([p, q, r]) => [Math.hypot(p[0] - q[0], p[1] - q[1]), p, q, r]).filter(([l, p, q]) => l > 1 && steep(p, q) && (l > 5 || bend(p, q) > .1)).sort((p, q) => q[0] - p[0])[0];
     if (!e || n > 60) return out(a, b, c); const [, p, q, r] = e, m = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2]; go(p, m, r, n + 1); go(m, q, r, n + 1);
   };
   for (const t of tri) go(pts[t[0]], pts[t[1]], pts[t[2]], 0);
 }
-const GROUND = { road: [0, 0x595a5b], brick: [1, 0x8d5e4c], concrete: [2, 0x9d9b95], path: [3, 0x7d7b77], plaza: [4, 0x99948a], lot: [0, 0x606163], pitch: [6, 0x557a45], grass: [6, 0x5f7440], yard: [7, 0x85847a], bed: [3, 0x57524c] };
+const GROUND = { road: [0, 0x595a5b], brick: [1, 0x8d5e4c], concrete: [2, 0x9d9b95], path: [3, 0x7d7b77], gravel: [3, 0x6b655c], plaza: [4, 0x99948a], lot: [0, 0x606163], pitch: [6, 0x557a45], grass: [6, 0x5f7440], yard: [7, 0x85847a], bed: [3, 0x57524c] };
 
 export function ground(map) {
   const out = new THREE.Group(), heap = new Heap(['kind', 1]);
   const touch = (a, b) => map.ramps.some(({ box: [x0, z0, x1, z1] }) => Math.max(a[0], b[0]) > x0 && Math.min(a[0], b[0]) < x1 && Math.max(a[1], b[1]) > z0 && Math.min(a[1], b[1]) < z1);
+  const known = new Map(), high = (x, z) => { const k = x * 100003 + z; let y = known.get(k); if (y === undefined) known.set(k, y = map.rise(x, z)); return y; }; // asked for again and again
+  const bend = (a, b) => Math.abs(high((a[0] + b[0]) / 2, (a[1] + b[1]) / 2) - (high(...a) + high(...b)) / 2); // how far a straight edge misses the ground
   // At a crossing the sidewalk is cut round the ramp, which is of concrete whatever it runs through.
   const cast = new THREE.Color(0xaeaaa0), ramped = ([a, b, c]) => map.dips(Math.min(a[0], b[0], c[0]), Math.min(a[1], b[1], c[1]), Math.max(a[0], b[0], c[0]), Math.max(a[1], b[1], c[1])).size;
   const piece = (abc, kind, c, rise) => carve(map, abc, (poly, slope) => {
@@ -69,9 +86,9 @@ export function ground(map) {
         for (const t of tri) { const abc = t.map(i => pts[i]); if (k === 'road' || !ramped(abc)) heap.i.push(at + t[0], at + t[1], at + t[2]); else piece(abc, kind, c, () => 0); } continue;
       }
       tess(pts, tri, touch, (...abc) => { // what lies under a bridge stays down
-        const low = map.under((abc[0][0] + abc[1][0] + abc[2][0]) / 3, (abc[0][1] + abc[1][1] + abc[2][1]) / 3), rise = low ? () => 0 : map.rise;
+        const low = map.under((abc[0][0] + abc[1][0] + abc[2][0]) / 3, (abc[0][1] + abc[1][1] + abc[2][1]) / 3), rise = low ? () => 0 : high;
         if (k !== 'road' && ramped(abc)) piece(abc, kind, c, rise); else heap.i.push(...abc.map(([x, z]) => heap.v(x, y + rise(x, z), z, 0, 1, 0, c, [kind])));
-      });
+      }, bend);
     }
   }
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .93 });
@@ -110,7 +127,7 @@ export function ground(map) {
         vec3 shut = shutIn(vAt.xz); float open = (1. - smoothstep(0., .75, shut.r) * .38) * (1. - smoothstep(.12, .62, shut.g) * .45) * (1. - shut.b * .5 * step(vAt.y, 2.));
         reflectedLight.indirectDiffuse *= open; reflectedLight.indirectSpecular *= open * open;`);
   };
-  out.userData.mat = mat; const m = heap.mesh(mat); m.receiveShadow = true; m.matrixAutoUpdate = false; out.add(m);
+  out.userData.mat = mat; const m = heap.mesh(mat); m.receiveShadow = true; out.add(squares(m));
 
   // Granite kerbs.
   const kerb = new Heap(), granite = new THREE.Color(0x9b9a97);
@@ -120,14 +137,14 @@ export function ground(map) {
   for (const l of map.shores) wall(stone, l, WATER - 1, WALK, block);
   for (const l of map.decks) wall(stone, l, WATER - 1, WALK, block);
   const rough = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .9, side: THREE.DoubleSide });
-  out.add(kerb.mesh(rough));
+  out.add(squares(kerb.mesh(rough)));
   const sm = rough.clone(), decky = stone.mesh(sm);
   sm.onBeforeCompile = s => {
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vAt;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvAt = position;');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vAt; ${NOISE}`)
       .replace('#include <color_fragment>', '#include <color_fragment>\nvec2 b = vec2((vAt.x + vAt.z) * .8, vAt.y * 2.); b.x += .5 * mod(floor(b.y), 2.); diffuseColor.rgb *= .7 + h21(floor(b)) * .35; diffuseColor.rgb *= smoothstep(-3.4, -1.2, vAt.y) * .6 + .4;');
   };
-  out.add(decky, railings(map));
+  out.add(decky, squares(railings(map)));
 
   // The land past the edge of the map.
   const rest = new THREE.Mesh(new THREE.CircleGeometry(9000, 48).rotateX(-Math.PI / 2), out.userData.haze = new THREE.MeshBasicMaterial({ fog: false }));
@@ -476,7 +493,7 @@ export function paint(map) {
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vAt; ${NOISE}`)
       .replace('#include <color_fragment>', '#include <color_fragment>\nfloat worn = vn(vAt.xz * 1.3) * .4 + vn(vAt.xz * 23.) * .6; diffuseColor.a = .93 - .45 * smoothstep(.45, .9, worn);');
   };
-  const m = heap.mesh(mat); m.receiveShadow = true; m.renderOrder = 1; return m;
+  const m = heap.mesh(mat); m.receiveShadow = true; m.renderOrder = 1; return squares(m);
 }
 
 /** A bicycle and an arrow, every so often along a lane. */

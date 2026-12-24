@@ -22,11 +22,12 @@ export async function loadPhotos() {
 export class Photos {
   constructor(data, map, scene, renderer, touch) {
     this.data = data; this.sheets = []; if (!data) return; this.renderer = renderer; this.touch = touch; this.most = touch ? 4 : 8; this.busy = 0; this.ready = []; data.texture.anisotropy = 4;
-    const low = data.pieces.filter(p => p[5] < .5);
+    const low = new Map(), S = 24, square = (x, z) => Math.floor(x / S) * 1009 + Math.floor(z / S); // the pieces at street level, by square
+    for (const p of data.pieces) if (p[5] < .5) for (let i = Math.floor((Math.min(p[1], p[3]) - 1) / S); i <= Math.floor((Math.max(p[1], p[3]) + 1) / S); i++) for (let j = Math.floor((Math.min(p[2], p[4]) - 1) / S); j <= Math.floor((Math.max(p[2], p[4]) + 1) / S); j++) { const k = i * 1009 + j; low.has(k) ? low.get(k).push(p) : low.set(k, [p]); }
     /** How much of a stretch of wall w wide about x, z, facing dir, a photo covers at street level: 0 to 1. */
     map.photo = (x, z, dir, w) => {
       const nx = Math.cos(dir), nz = Math.sin(dir), n = Math.max(3, Math.ceil(w / .5)); let got = 0;
-      for (let i = 0; i < n; i++) { const u = ((i + .5) / n - .5) * w, px = x - nz * u, pz = z + nx * u; if (low.some(([, ax, az, bx, bz, , , , , , , gaps]) => { const l = Math.hypot(bx - ax, bz - az), ux = (bx - ax) / l, uz = (bz - az) / l, s = ((px - ax) * ux + (pz - az) * uz) / l; if (s < 0 || s > 1 || Math.abs((px - ax) * -uz + (pz - az) * ux) > .8 || -uz * nx + ux * nz < .7) return false; for (let k = 0; k < gaps.length; k += 2) if (s > gaps[k] && s < gaps[k + 1]) return false; return true; })) got++; }
+      for (let i = 0; i < n; i++) { const u = ((i + .5) / n - .5) * w, px = x - nz * u, pz = z + nx * u; if (low.get(square(px, pz))?.some(([, ax, az, bx, bz, , , , , , , gaps]) => { const l = Math.hypot(bx - ax, bz - az), ux = (bx - ax) / l, uz = (bz - az) / l, s = ((px - ax) * ux + (pz - az) * uz) / l; if (s < 0 || s > 1 || Math.abs((px - ax) * -uz + (pz - az) * ux) > .8 || -uz * nx + ux * nz < .7) return false; for (let k = 0; k < gaps.length; k += 2) if (s > gaps[k] && s < gaps[k + 1]) return false; return true; })) got++; }
       return got / n;
     };
     for (const [k, c] of Object.entries(data.tones)) map.buildings[k].c = parseInt(c.slice(1), 16); // the floors above match

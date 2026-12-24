@@ -5,7 +5,7 @@ set -u
 cd "$(dirname "$0")/.." && mkdir -p data/raw && cd data/raw
 UA="city-map-build/1.0"
 CITY=https://raw.githubusercontent.com/cambridgegis/cambridgegis_data/main/Basemap
-BOX="42.3535,-71.1000,42.3720,-71.0690"
+BOX="42.3515,-71.1150,42.3720,-71.0690"
 
 get() { [ -s "$1" ] || { curl -fsS --retry 3 --max-time 110 -A "$UA" "$2" -o "$1.part" && mv "$1.part" "$1"; }; }
 osm() { # name, query body; the public server is often busy, so wait and try again
@@ -29,7 +29,7 @@ osm osm_shops.json "nwr[shop][name]($BOX);nwr[amenity~\"^(restaurant|cafe|fast_f
 # What stands on the pavement.
 osm osm_things.json "node[amenity~\"^(bench|waste_basket|recycling|post_box|bicycle_parking|drinking_water|parking_meter|vending_machine|clock|fountain|shelter|telephone)\$\"]($BOX);node[emergency]($BOX);node[man_made]($BOX);node[power]($BOX);node[highway~\"^(street_lamp|bus_stop|stop|give_way|crossing)\$\"]($BOX);node[barrier]($BOX);node[tourism~\"^(information|artwork)\$\"]($BOX);way[power]($BOX);way[amenity=bicycle_parking]($BOX);node[utility]($BOX);node[traffic_sign]($BOX);node[advertising]($BOX);" &
 # The towers of Boston, for the skyline across the river.
-osm osm_far.json 'way[building][height](42.3380,-71.0950,42.3640,-71.0480)(if:number(t["height"])>=75);way["building:part"][height](42.3380,-71.0950,42.3640,-71.0480)(if:number(t["height"])>=90);' &
+osm osm_far.json 'way[building][height](42.3380,-71.1150,42.3640,-71.0480)(if:number(t["height"])>=75);way["building:part"][height](42.3380,-71.1150,42.3640,-71.0480)(if:number(t["height"])>=90);' &
 # The city's surveyed 3D buildings (tools/models.py picks out the ones on the map).
 mkdir -p city3d && get city3d/Camb3D.gdb.zip https://cambmagisdata.blob.core.windows.net/camb3d/Camb3D_Active_20220810.gdb.zip &
 wait

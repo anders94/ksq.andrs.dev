@@ -1,7 +1,7 @@
 // Bridges, viaducts and underpasses: their surfaces, sides and supports, and the trains that use them.
 import * as THREE from 'three';
 import { WALK, WATER, along, beside, measure } from './map.js';
-import { GROUND, Heap, fence, finer, flat, tess, wall } from './city.js';
+import { GROUND, Heap, fence, finer, flat, squares, tess, wall } from './city.js';
 import { box, merge, tube, ball } from './shapes.js';
 import { Stations } from './stations.js';
 import { LINES, board, carriage, trainPaint } from './trains.js';
@@ -14,13 +14,13 @@ export class Bridges {
     this.top = new Heap(['kind', 1]); this.side = new Heap(); this.rail = new Heap();
     this.river = map.ground.water.map(p => p[0]);
     for (const t of map.strips) { this.surface(t); this.sides(t); this[{ longfellow: 'longfellow', girder: 'girders', viaduct: 'columns', foot: 'columns' }[t.look]]?.(t); }
+    this.runs = []; this.trains(map.red, 'red'); this.trains(map.green, 'green'); this.track(map.freight); // before the pieces are put together: they add their rails
     const top = this.top.mesh(groundMat), rough = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .9, side: THREE.DoubleSide }), side = this.side.mesh(rough), rail = this.rail.mesh(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .55, metalness: .4, side: THREE.DoubleSide }));
     this.plain = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .75, metalness: .05 });
-    this.runs = []; this.trains(map.red, 'red'); this.trains(map.green, 'green');
 const [red, red2, green, green2] = this.runs, places = []; if (red2) places.push({ run: red, from: 872, to: 1000, name: 'Charles/MGH', line: 'red' }, { run: red2, from: 872, to: 1000, name: 'Charles/MGH', line: 'red' }); if (green2) places.push({ run: green, from: 98, to: 206, name: 'Lechmere', line: 'green' }, { run: green2, from: 80, to: 188, name: 'Lechmere', line: 'green' });
     this.stations = new Stations(this, scene, places);
     const body = new THREE.Mesh(merge(this.solid), this.plain);
-    for (const m of [top, side, rail, body]) { m.castShadow = m.receiveShadow = true; m.matrixAutoUpdate = false; this.group.add(m); }
+    for (const m of [top, side, rail, body]) { m.castShadow = m.receiveShadow = true; this.group.add(m.geometry.index ? squares(m) : m); }
   }
   wet(x, z) { return this.river.some(r => { let c = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) if ((r[i][1] > z) !== (r[j][1] > z) && x < (r[j][0] - r[i][0]) * (z - r[i][1]) / (r[j][1] - r[i][1]) + r[i][0]) c = !c; return c; }); }
   inside(t, x, z) { let c = false; for (const p of t.whole) for (const r of p) for (let i = 0, j = r.length - 1; i < r.length; j = i++) if ((r[i][1] > z) !== (r[j][1] > z) && x < (r[j][0] - r[i][0]) * (z - r[i][1]) / (r[j][1] - r[i][1]) + r[i][0]) c = !c; return c; }
@@ -128,6 +128,15 @@ const [red, red2, green, green2] = this.runs, places = []; if (red2) places.push
       const back = i % 2 === 1, paints = [trainPaint(name, 1, true), trainPaint(name, 0, false), trainPaint(name, -1, true)]; // doors open on the outer side
       const cars = Array.from({ length: count }, (_, k) => { const end = k === 0 ? 0 : k === count - 1 ? 2 : 1, m = new THREE.Mesh(end === 1 ? plain : cab, paints[end]); m.rotation.order = 'YZX'; m.castShadow = m.receiveShadow = true; m.userData.turned = (i % 2 === 1) !== (end === 2); if (!end) { const [a, b] = [pts[0], pts.at(-1)]; m.add(board(name, (b[0] < a[0]) !== (i % 2 === 1))); } this.group.add(m); return m; }); this.runs.push({ l, cars, paints, long: long + .6, speed, every: LINES[name].every, first: LINES[name].from, at: (20 + i * 45) * speed % (l.len * .8), v: speed, hold: 0, open: 0, visit: 0, doors: [], back });
     });
+  }
+  /** The freight track along Vassar Street: rails and ties on gravel. Few trains ever use it. */
+  track(lines) {
+    const steel = new THREE.Color(0x7a5f4e), wood = new THREE.Color(0x4d443a), Y = WALK + .02;
+    for (const pts of lines) {
+      const l = measure(pts), at = (s, o) => { const p = along(l, s); return [p.x - Math.sin(p.dir) * o, p.z + Math.cos(p.dir) * o]; }, bare = (x, z) => !this.map.paved(x, z);
+      for (let s = 2; s < l.len; s += 4) { const e = Math.min(l.len, s + 4), [x, z] = at((s + e) / 2, 0); if (bare(x, z)) for (const o of [-.75, .75]) slab2(this.rail, at(s, o), at(e, o), Y + .13, Y + .13, .05, steel); }
+      for (let s = 2.3; s < l.len - .3; s += .75) { const [x, z] = at(s, 0); if (bare(x, z)) slab2(this.side, at(s, -1.25), at(s, 1.25), Y + .03, Y + .03, .12, wood); }
+    }
   }
   /** Trains run through, stopping once at the station; `at` is where the player is. */
   update(dt, at) {

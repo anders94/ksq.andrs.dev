@@ -20,7 +20,7 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 RAW, OUT = os.path.join(ROOT, 'data/raw'), os.path.join(ROOT, 'public/data/kendall.json')
 LAT0, LON0 = 42.36245, -71.08620
 KX, KZ = 111320 * math.cos(math.radians(LAT0)), 111132
-S, W, N, E = 42.3535, -71.1000, 42.3720, -71.0690
+S, W, N, E = 42.3515, -71.1130, 42.3720, -71.0690
 FT, UNIT = 0.3048, 20
 t0 = time.time()
 def say(*a): print(f'{time.time()-t0:5.1f}s', *a, file=sys.stderr)
@@ -68,6 +68,9 @@ def area(e):
     o = unary_union([p for p in polygonize(unary_union(ring['outer']))])
     i = unary_union([p for p in polygonize(unary_union(ring['inner']))]) if ring['inner'] else None
     return shapely.make_valid(o.difference(i) if i else o)
+def boston(x, z):
+    """Whether a place is among the brick rows on the far side of the river."""
+    return z > np.interp(x, [-2250, -2000, -1600, -1200, -800, -400, 0], [1130, 1118, 1115, 1050, 1000, 860, 700])
 def num(v, d=None):
     try: return float(str(v).replace('m', '').replace("'", '').strip())
     except ValueError: return d
@@ -80,7 +83,8 @@ water = unary_union([a for e in ground if e['tags'].get('natural') == 'water' an
 MOTOR = {'motorway': 11, 'trunk': 11, 'primary': 11, 'secondary': 10, 'tertiary': 9, 'unclassified': 8, 'residential': 7.5,
          'motorway_link': 6, 'trunk_link': 6, 'primary_link': 6, 'secondary_link': 6, 'busway': 7, 'living_street': 6}
 ways = [e for e in ground if e['type'] == 'way' and e['tags'].get('highway') in MOTOR
-        and e['tags'].get('tunnel') in (None, 'no') and num(e['tags'].get('layer'), 0) >= 0 and len(geo(e)) > 1]
+        and e['tags'].get('tunnel') in (None, 'no') and (num(e['tags'].get('layer'), 0) >= 0 or e['tags'].get('name') == 'Storrow Drive') and len(geo(e)) > 1
+        and e['tags'].get('name') != 'Massachusetts Turnpike']  # only a corner of it is on the map
 def wide(t):
     n = num(t.get('lanes'))
     return n * 3.3 + 1.5 if n else MOTOR[t['highway']] * (.7 if t.get('oneway') == 'yes' else 1)
@@ -142,14 +146,33 @@ strip('Red Line', rl, level([(RX(x), y) for x, y in ((1100, 5.4), (1157, 5.4), (
 
 # Mass Ave: the bridge itself, a low one, and Memorial Drive ducking under its foot.
 hv = [e for e in ways if e['tags'].get('name') == 'Massachusetts Avenue' and e['tags'].get('bridge') == 'yes']
-HV = LineString([(-519, 607), (-440, 821), (-314, 1169)])
-hv_road = within(spans, (-530, 600, -300, 1170)).intersection(BOX); hv_all = shut(unary_union([hv_road, within(raised, (-540, 600, -300, 1170))]).intersection(BOX), 1.5)
-strip('Harvard Bridge', HV, level([(-10, 0), (10, 0), (110, 1.9), (420, 2.6)]), {'road': hv_road, 'concrete': hv_all.difference(hv_road)}, solid=[(-20, 6)], flat=True, look='girder')
+HV = LineString([(-519, 607), (-440, 821), (-314, 1169), (-299, 1212), (-293, 1230)])
+hv_end = LineString([(-318, 1158), *HV.coords[2:]])  # the city's survey stops short of the Boston bank
+hv_road = unary_union([within(spans, (-530, 600, -300, 1170)), hv_end.buffer(8, cap_style='flat')]).intersection(BOX); hv_all = shut(unary_union([hv_road, within(raised, (-540, 600, -300, 1170)), hv_end.buffer(11.5, cap_style='flat')]).intersection(BOX), 1.5)
+strip('Harvard Bridge', HV, level([(-10, 0), (10, 0), (110, 1.9), (420, 2.6), (560, 5), (680, 5.2)]), {'road': hv_road, 'concrete': hv_all.difference(hv_road)}, solid=[(-20, 6)], flat=True, look='girder')
 MD = LineString([(-530 - .927 * 98, 580 + .376 * 98), (-530 + .927 * 98, 580 - .376 * 98)])
 over = unary_union([within(spans, (-545, 565, -510, 595)), within(raised, (-548, 560, -508, 597))]); over = shut(over, 1.5)
 c = over.centroid; over = unary_union([over, LineString([(c.x - 11, c.y - 38), (c.x + 11, c.y + 38)]).buffer(12.5, cap_style='flat')])  # wide enough to span the cut
 duck = shut(unary_union([LineString(geo(e)).buffer(4.7) for e in ways if e['tags'].get('name') == 'Memorial Drive']), 3.6).intersection(MD.buffer(16, cap_style='flat'))
 strip('Memorial Drive', MD, level([(0, 0), (6, 0), (80, -4.8), (116, -4.8), (190, 0), (196, 0)], 20), {'road': duck}, hole=duck.difference(over), look='cut')
+
+# Boston University's bridge, from the rotary at the end of Memorial Drive.
+BU = LineString([(-2000, 997), (-2024, 1239)])
+bu_road = unary_union([within(spans, (-2030, 990, -1985, 1160)), LineString([BU.interpolate(140), BU.coords[-1]]).buffer(6.2, cap_style='flat')]).intersection(BOX)
+bu_all = shut(unary_union([bu_road, within(raised, (-2035, 990, -1985, 1160)), LineString([BU.interpolate(140), BU.coords[-1]]).buffer(9.5, cap_style='flat')]).intersection(BOX), 1.5)
+strip('BU Bridge', BU, level([(-10, 0), (8, 0), (70, 2.6), (150, 5.6), (260, 6)]), {'road': bu_road, 'concrete': bu_all.difference(bu_road)}, solid=[(-20, 8)], flat=True, look='girder')
+
+# Memorial Drive goes over that rotary; the ground climbs to meet it at either end.
+RO = LineString([(-2204, 775), (-2170, 800), (-2130, 831), (-2096, 856), (-2050, 888), (-1988, 936), (-1945, 960), (-1900, 978), (-1850, 990), (-1820, 995)])
+ro_at = lambda x: upto(RO, x); RA, RB = ro_at(-2092), ro_at(-1950)
+ro_y = level([(0, 0), (20, 0), (ro_at(-2066), 5.9), (ro_at(-1978), 5.9), (ro_at(-1858), 0), (RO.length, 0)], 20)
+ro_road = shut(within(spans, (-2160, 805, -1910, 985)), 1.2).intersection(LineString([RO.interpolate(s) for s in np.arange(RA, RB + 1, 2)]).buffer(24, cap_style='flat'))
+ro_all = shut(ro_road.buffer(.7, join_style='mitre'), 3)
+strip('Reid Overpass', RO, ro_y, {'road': ro_road, 'concrete': ro_all.difference(ro_road)}, solid=[(RA - 6, RA + 14), (RB - 14, RB + 6)],
+      hole=unary_union([ro_all.intersection(LineString([RO.interpolate(a), RO.interpolate(b)]).buffer(30, cap_style='flat')) for a, b in ((RA - 4, RA + 14), (RB - 14, RB + 4))]), flat=True, look='girder')
+for s0, s1 in ((0, RA + 5), (RB - 5, RO.length)):
+    c = [RO.interpolate(s) for s in np.arange(s0, s1 + 1, 4)]
+    ramps += [dict(line=LineString(c).offset_curve(.9), prof=[round(ro_y[0] - s0, 1), 4, ro_y[2]], half=8.4, fall=3)]  # a steep bank: the slip roads stay down beside it
 
 # The Gilmore Bridge, off O'Brien Highway over the yards.
 GB = LineString([(1127, -834), (1261, -1045), (1290, -1090)])
@@ -178,16 +201,20 @@ for name, l in (('Appleton Bridge', ap), ('Fiedler Footbridge', chain('Arthur Fi
     r = min(75, l.length * .4); top = min(5.6, r * .085)
     strip(name, l, level([(-10, .06)] + arc(l, r, top) + [(l.length + 10, .06)], 14), {'concrete': l.buffer(1.9, cap_style='flat')}, look='foot')
     say(name, int(l.length), [(round(x), round(z)) for x, z in (l.coords[0], l.coords[-1])], 'top', round(top, 1))
+GO = LineString([(110, 973), (126, 1015), (139, 1036), (139, 1052), (144, 1067), (191, 1050), (236, 1034)])
+strip('Gloucester Street Overpass', GO, level([(-10, .06), (0, .06), (55, 5.2), (102, 5.2), (GO.length, .06), (GO.length + 10, .06)], 14), {'concrete': GO.buffer(1.9, cap_style='flat', join_style='round')}, look='foot')
 decks = unary_union([t['whole'] for t in strips if t['flat']]); holes = unary_union([t['hole'] for t in strips if t['hole'] is not None])
 
-UP, DOWN = {'Longfellow Bridge', 'Charlestown Avenue'}, {'Memorial Drive', 'First Street', 'Storrow Drive'}
+UP, DOWN = {'Longfellow Bridge', 'Charlestown Avenue', 'Boston University Bridge'}, {'Memorial Drive', 'First Street', 'Storrow Drive'}
 def goes_along(l, m):
     """Not merely across: a short path under a bridge can lie wholly beneath the deck."""
     return abs(m.project(Point(l.coords[0])) - m.project(Point(l.coords[-1]))) > .5 * math.dist(l.coords[0], l.coords[-1])
 def storey(t, l):
     """1 for what runs over, -1 for what runs under, 0 for the ground."""
     n = t.get('name')
-    if n in UP or (n == 'Massachusetts Avenue' and t.get('bridge') == 'yes'): return 1
+    if n == 'Boston University Bridge' and t.get('bridge') != 'yes': return 0
+    if n in UP or (n in ('Massachusetts Avenue', 'Memorial Drive') and t.get('bridge') == 'yes'): return 1
+    if n == 'Memorial Drive' and l.centroid.x < -1800: return 1  # the ramps of the Reid Overpass
     if n in DOWN: return -1
     if t.get('highway') in ('footway', 'cycleway', 'path', 'steps') and any(l.intersection(q['whole']).length > .6 * l.length and goes_along(l, q['line']) for q in strips if not q['shut'] and q['name'] != 'Memorial Drive'): return 1
     return 0
@@ -226,6 +253,12 @@ feet = [e for e in ground if e['type'] == 'way' and e['tags'].get('highway') in 
 walk['path'] += [LineString(geo(e)).buffer(1.6 if e['tags']['highway'] in ('cycleway', 'pedestrian') else 1.0, cap_style='flat', quad_segs=2)
                  for e in feet if e['tags'].get('footway') not in ('sidewalk', 'crossing') and not storey(e['tags'], LineString(geo(e)))]
 
+# The Grand Junction freight track: a bed of gravel along Vassar Street, broken by the streets it crosses.
+rail = unary_union([LineString(geo(e)) for e in tagged('railway', 'rail') if e['tags'].get('name') == 'Grand Junction Running Track' and e['tags'].get('tunnel') in (None, 'no')]).intersection(BOX)
+freight = [l.simplify(.15) for l in lines(linemerge(rail)) if l.length > 20]
+walk['gravel'] = [rail.buffer(2.1, cap_style='flat')]
+say('freight track', [int(l.length) for l in freight])
+
 river = water
 SNAP = 1 / UNIT
 def fit(g): return shapely.set_precision(shapely.make_valid(g).buffer(0), SNAP)
@@ -239,7 +272,7 @@ def cut(layers, taken=None):  # noqa
         taken = g if taken is None else unary_union([taken, g])
         say(name, len(g.geoms), int(g.area))
     return got, taken
-kinds, taken = cut([('road', [road]), ('brick', walk['brick']), ('concrete', walk['concrete']), ('water', [water]), ('path', walk['path'])], fit(holes))
+kinds, taken = cut([('road', [road]), ('brick', walk['brick']), ('concrete', walk['concrete']), ('water', [water.difference(rail.buffer(2.1))]), ('gravel', walk['gravel']), ('path', walk['path'])], fit(holes))
 # The rest is slow and nothing below needs it before the end, so it is cut on the side (shapely lets other threads run).
 aside = ThreadPoolExecutor(1).submit(cut, [('plaza', plaza), ('lot', lots), ('pitch', pitch), ('grass', grass), ('yard', [BOX])], taken)
 road, water = kinds['road'], kinds['water']
@@ -249,7 +282,7 @@ rim = BOX.boundary.buffer(.3)
 kerbs = lines(linemerge(lines(road.boundary.difference(rim))))
 shores = lines(linemerge(lines(water.boundary.difference(rim))))
 # Bridges: what stands where the river would be. Their sides get arches and a railing, not a sea wall.
-deck = unary_union([p for p in polys(unary_union([road, kinds['concrete'], kinds['brick'], kinds['path']]).intersection(river)) if p.area > 60])
+deck = unary_union([p for p in polys(unary_union([road, kinds['concrete'], kinds['brick'], kinds['path'], kinds['gravel']]).intersection(river)) if p.area > 60])
 deck = deck.buffer(.3); decks, banks = [], []
 for l in shores: decks += lines(l.intersection(deck)); banks += lines(l.difference(deck))
 decks, shores = [l for l in lines(linemerge(decks)) if l.length > 1], lines(linemerge(banks))
@@ -307,7 +340,7 @@ for b in whole:
         for q in polys(b.g.difference(seen)):
             if q.area < 12: continue
             c = B(); c.g, c.t = q.simplify(.12), b.t
-            c.top = c.eave = tall(b.t, 12 if b.t.get('building') in ('apartments', 'residential', 'terrace', 'yes') and q.centroid.y > 300 else 8); raw.append(c); new += 1
+            c.top = c.eave = tall(b.t, 12 if b.t.get('building') in ('apartments', 'residential', 'terrace', 'yes') and boston(q.centroid.x, q.centroid.y) else 8); raw.append(c); new += 1
 # Where the map knows a building's parts, they stand instead of the one plain block.
 pu = unary_union([p.g for p in parts]); shapely.prepare(pu)
 kept = [b for b in raw if b.g.intersection(pu).area < .5 * b.g.area]
@@ -363,7 +396,7 @@ def style(b, seed):
     m, k, n, a = (b.t.get('building:material') or '').lower(), b.t.get('building', ''), b.t.get('name', ''), b.g.area
     for w, s in (('brick', 1), ('limestone', 2), ('stone', 2), ('masonry', 2), ('glass', 3), ('concrete', 4), ('cement', 4), ('metal', 5), ('alum', 5), ('wood', 0)):
         if w in m: return s
-    if b.g.centroid.y > 700: return 1
+    if boston(b.g.centroid.x, b.g.centroid.y): return 1
     # The mix is that of the buildings in tools/looks.json, by size.
     if k in HOUSE or (a < 260 and b.top < 14): return 0 if seed % 10 < 8 else 1
     if k in ('university', 'college', 'dormitory'): return (2, 2, 4, 1, 1)[seed % 5]
@@ -388,6 +421,7 @@ def called(n):
 # What was seen in street photos goes before any guess.
 MATTER = ['wood', 'brick', 'stone', 'glass', 'concrete', 'metal']
 with open(os.path.join(ROOT, 'tools/looks.json')) as f: looks = [dict(l, p=Point(l['at']), used=0) for l in json.load(f)['buildings']]
+stops = [[round(v, 1) for v in xz(e['lon'], e['lat'])] for e in ground if e['type'] == 'node' and e['tags'].get('railway') == 'subway_entrance']
 houses = []
 for b in kept:
     pieces = polys(b.g)
@@ -411,6 +445,7 @@ for b in kept:
         n = b.t.get('name', '')
         if n in BYHAND: row['x'] = BYHAND[n]
         if n == 'E14 Media Lab': row['s'], row['c'] = 3, 0xe4e8e8
+        if q.area < 14 and b.top < 4.5 and any(q.distance(Point(p)) < 40 for p in stops): row['s'] = 3  # a station's lift is of glass
         # MIT's main group is all of one stone and one height.
         if re.match(r'([1-8]|10|11|14)( |$)|MIT Building', n) and -660 < c.x < -300 and 180 < c.y < 480: row['s'], row['c'], row['h'] = 2, 0xc4bdae, min(row['h'], 24 if '10' not in n else 31)
         if n: row['n'] = called(n)
@@ -469,28 +504,31 @@ def node(n, p):
     if n not in node_id: node_id[n] = len(nodes); nodes.append(p)
     return node_id[n]
 def tops(ks): return unary_union([fit(t['kinds']['road']) for t in strips if 'road' in t['kinds'] and t['name'] in ks])
-roads = {0: road, 1: unary_union([road, tops({'Longfellow Bridge', 'Harvard Bridge', 'Gilmore Bridge'})]).buffer(.05), -1: unary_union([road, tops({'Memorial Drive'})]).buffer(.05)}
+roads = {0: road, 1: unary_union([road, tops({'Longfellow Bridge', 'Harvard Bridge', 'Gilmore Bridge', 'BU Bridge', 'Reid Overpass'})]).buffer(.05), -1: unary_union([road, tops({'Memorial Drive'})]).buffer(.05)}
+roads = {k: g if g.is_valid else unary_union(polys(shapely.make_valid(g))) for k, g in roads.items()}
 edges_of = {k: g.boundary for k, g in roads.items()}
 for g in (*roads.values(), *edges_of.values()): shapely.prepare(g)
 def reach(p, d, edge):
     """How far the road goes from p along d."""
     ray = LineString([p, (p[0] + d[0] * 16, p[1] + d[1] * 16)]).intersection(edge)
     return min((Point(p).distance(g) for g in getattr(ray, 'geoms', [ray]) if not g.is_empty), default=16)
-edges = []
+edges, INNER = [], BOX.buffer(-3, join_style='mitre')
 for e in ways:
     t, c = e['tags'], geo(e); back = t.get('oneway') == '-1'; ids = e['nodes']
     if back: c, ids = c[::-1], ids[::-1]
     cut = [i for i, n in enumerate(ids) if i in (0, len(ids) - 1) or used_by[n] > 1]
     for i, j in zip(cut, cut[1:]):
-        p = c[i:j + 1]; l = LineString(p)
-        if l.length < .5 or not BOX.contains(l): continue
+        whole = LineString(c[i:j + 1]); l = whole if BOX.contains(whole) else max(lines(whole.intersection(INNER)), key=lambda q: q.length, default=None)  # a street that leaves the map is cut at its edge
+        if l is None or l.length < (.5 if l is whole else 12): continue
+        if l is not whole and whole.project(Point(l.coords[0])) > whole.project(Point(l.coords[-1])): l = l.reverse()
+        p = l.coords; na, nb = [n if math.dist(q, r) < .01 else ('edge', e['id'], i, n) for n, q, r in ((ids[i], p[0], c[i]), (ids[j], p[-1], c[j]))]
         L, R = [], []; up = storey(t, l)
         for f in (.3, .4, .5, .6, .7):
             q, r = l.interpolate(f, normalized=True), l.interpolate(min(1, f + .02), normalized=True)
             d = math.dist((q.x, q.y), (r.x, r.y)) or 1; ux, uz = (r.x - q.x) / d, (r.y - q.y) / d
             if roads[up].contains(q): R.append(reach((q.x, q.y), (-uz, ux), edges_of[up])); L.append(reach((q.x, q.y), (uz, -ux), edges_of[up]))
         w = wide(t) / 2
-        x = B(); x.a, x.b = node(ids[i], p[0]), node(ids[j], p[-1]); x.l, x.t, x.up = l, t, up
+        x = B(); x.a, x.b = node(na, p[0]), node(nb, p[-1]); x.l, x.t, x.up = l, t, up
         x.R, x.L = (min(np.median(R), w + 5), min(np.median(L), w + 5)) if R else (w, w)
         x.one = t.get('oneway') in ('yes', '-1') or t['highway'].startswith('motorway') or t.get('junction') == 'roundabout'
         edges.append(x)
@@ -577,7 +615,6 @@ for e in ground:
     if e['type'] == 'node' and t.get('amenity') == 'bicycle_rental':
         p = Point(xz(e['lon'], e['lat']))
         if BOX.contains(p): docks.append([round(p.x, 1), round(p.y, 1), round(beside(p)[2], 3), int(min(23, num(t.get('capacity'), 15))), called(t.get('name', 'Bike dock'))])
-stops = [[round(v, 1) for v in xz(e['lon'], e['lat'])] for e in ground if e['type'] == 'node' and e['tags'].get('railway') == 'subway_entrance']
 
 # ---------------------------------------------------------------- places to fly to
 # ---------------------------------------------------------------- shops and doors
@@ -587,7 +624,7 @@ def ground_floors():
         """The straight stretches of a building's wall that reach the ground with open air before them: a, b, the way out."""
         g = max(polys(b.g), key=lambda q: q.area).simplify(.15); g = shapely.geometry.polygon.orient(g); c = list(g.exterior.coords); feet = None
         if hasattr(b, 'faces'):
-            feet = shapely.multilinestrings([LineString([(p[0], p[2]) for p in f[1]]) for f in b.faces if f[0] and min(p[1] for p in f[1]) < .5 and max(p[1] for p in f[1]) > 3])
+            feet = shapely.MultiLineString([LineString([(p[0], p[2]) for p in f[1]]) for f in b.faces if f[0] and min(p[1] for p in f[1]) < .5 and max(p[1] for p in f[1]) > 3])
         for p, q in zip(c, c[1:]):
             l = math.dist(p, q)
             if l < 1.8: continue
@@ -662,7 +699,9 @@ PLACES = [  # name on the map, a line about it, OSM building name or [lat, lon]
     ('Stata Center', 'Frank Gehry, 2004', '32 Stata Center'), ('Great Dome', 'Killian Court and the Infinite Corridor', 'Great Dome'),
     ('Green Building', 'I. M. Pei, 1964', '54 Green Building'), ('Media Lab', 'Ames and Amherst Streets', 'E14 Media Lab'),
     ('Longfellow Bridge', 'The salt-and-pepper bridge to Boston', [42.36155, -71.0757]),
-    ('Mass Ave Bridge', 'Measured in Smoots', [42.35475, -71.0914]), ('Technology Square', 'Main Street at Portland Street', '200 Technology Square'),
+    ('Mass Ave Bridge', 'Measured in Smoots', [42.35475, -71.0914]), ('Kresge Oval', 'The auditorium and the chapel, Eero Saarinen, 1955', 'W16 Kresge Auditorium'),
+    ('Simmons Hall', 'The sponge: Steven Holl, 2002', 'W79 Simmons Hall'), ('Briggs Field', 'Playing fields between Vassar Street and the river', [42.3563, -71.1030]),
+    ('Central Square', 'Mass Ave at Prospect Street', [42.36535, -71.10345]), ('BU Bridge', 'The west end of Memorial Drive', [42.3536, -71.1103]), ('Technology Square', 'Main Street at Portland Street', '200 Technology Square'),
     ('Broad Canal', 'Kayaks below Third Street', [42.36275, -71.0822]), ('One Kendall Square', 'Brick mills on Hampshire Street', [42.3668, -71.0911]),
     ('Lechmere Canal', 'The fountain by First Street', [42.3684, -71.0760]), ('East Cambridge', 'Courthouse and triple-deckers', 'Middlesex County Courthouse')]
 where = {b.t['name']: b.g.centroid for b in osm if 'name' in b.t}
@@ -693,7 +732,7 @@ for t in strips:
 out = {'unit': UNIT, 'box': [round(v, 1) for v in BOX.bounds], 'names': names,
        'ground': {k: [rings(p) for p in g.geoms] for k, g in kinds.items()},
        'kerbs': [enc(l.coords) for l in kerbs], 'shores': [enc(l.coords) for l in shores], 'decks': [enc(l.coords) for l in decks], 'rails': [enc(l.coords) for l in rails], 'strips': strips_out, 'ramps': [dict(line=enc(r['line'].coords), prof=r['prof'], half=r['half'], fall=r['fall']) for r in ramps],
-       'holes': [rings(p) for p in polys(fit(holes))], 'red': [enc(l.coords) for l in red], 'green': [enc(l.coords) for l in green], 'buildings': houses, 'skyline': skyline,
+       'holes': [rings(p) for p in polys(fit(holes))], 'red': [enc(l.coords) for l in red], 'freight': [enc(l.coords) for l in freight], 'green': [enc(l.coords) for l in green], 'buildings': houses, 'skyline': skyline,
        'nodes': [[round(v, 1) for v in p] for p in nodes],
        'edges': [[x.a, x.b, called(x.t.get('name')), int(x.one), round(num(x.t.get('lanes'), 1 if x.one else 2)), round(float(x.R), 1), round(float(x.L), 1),
                   list(MOTOR).index(x.t['highway']), enc(x.l.coords), x.up] for x in edges],

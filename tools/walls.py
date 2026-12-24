@@ -7,7 +7,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 RAW, MAP = os.path.join(HERE, '../data/raw'), os.path.join(HERE, '../public/data/kendall.json')
 LAT0, LON0 = 42.36245, -71.08620  # as in build_map.py: x east, z south, in metres
 KX, KZ = 111320 * math.cos(math.radians(LAT0)), 111132
-MAIN = ['Main Street', 'Broadway', 'Third Street', 'Binney Street', 'Ames Street', 'Vassar Street', 'First Street', 'Cambridge Street', 'Massachusetts Avenue']
+MAIN = ['Main Street', 'Broadway', 'Third Street', 'Binney Street', 'Ames Street', 'Vassar Street', 'First Street', 'Cambridge Street', 'Massachusetts Avenue',
+        'Memorial Drive', 'Amherst Street', 'Amherst Alley', 'Albany Street', 'Wadsworth Street', 'Hayward Street', 'Carleton Street', 'Danforth Street', 'Audrey Street', 'Endicott Street', 'Fowler Street',
+        'Landsdowne Street', 'Sidney Street', 'Pacific Street', 'State Street', 'Osborn Street', 'Portland Street', 'Windsor Street', 'Brookline Street', 'Waverly Street', 'Green Street', 'Franklin Street', 'Cross Street', 'Front Street', 'Blanche Street']
 FAR = 32  # metres from a wall to the middle of its street, at most
 
 def xz(lon, lat): return (lon - LON0) * KX, -(lat - LAT0) * KZ

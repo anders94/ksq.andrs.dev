@@ -14,7 +14,7 @@ from pyproj import Transformer
 RAW = os.path.join(os.path.dirname(os.path.abspath(__file__)), '../data/raw')
 FT = 0.3048
 LAT0, LON0 = 42.36245, -71.08620
-S_, W_, N_, E_ = 42.3535, -71.1000, 42.3720, -71.0690  # as in build_map.py
+S_, W_, N_, E_ = 42.3515, -71.1130, 42.3720, -71.0690  # as in build_map.py
 KX, KZ = 111320 * math.cos(math.radians(LAT0)), 111132
 here = os.path.dirname(fiona.__file__)
 lib = C.CDLL((glob.glob(here + '/.dylibs/libgdal*') + glob.glob(here + '/../fiona.libs/libgdal*'))[0])

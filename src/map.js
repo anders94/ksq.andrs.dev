@@ -13,7 +13,7 @@ export async function loadMap(pads) {
     return out;
   };
   for (const kind in m.ground) m.ground[kind] = m.ground[kind].map(p => p.map(line));
-  for (const n of ['kerbs', 'shores', 'decks', 'rails', 'red', 'green', 'zebra']) m[n] = m[n].map(line);
+  for (const n of ['kerbs', 'shores', 'decks', 'rails', 'red', 'green', 'freight', 'zebra']) m[n] = m[n].map(line);
   m.paint = m.paint.map(([kind, l, up]) => ({ kind, line: line(l), up }));
   m.walks = m.walks.map(([l, up]) => ({ line: line(l), up }));
   m.holes = m.holes.map(p => p.map(line));
@@ -57,7 +57,7 @@ export async function loadMap(pads) {
   q.fillStyle = '#d9d6cd'; q.fillRect(0, 0, w, h);
   // Bridges are not part of the ground: cuttings go in before the streets that cross them, decks after.
   const strips = over => { for (const [kind, col] of [['concrete', '#d9d6cd'], ['bed', '#b3aca0'], ['road', '#ffffff']]) for (const t of m.strips) if (!!t.flat === over && t.kinds[kind]) { q.fillStyle = col; q.beginPath(); for (const p of t.kinds[kind]) for (const r of p) { r.forEach(([x, z], i) => q[i ? 'lineTo' : 'moveTo'](x - x0, z - z0)); q.closePath(); } q.fill('evenodd'); } };
-  for (const [kind, col] of [['water', '#7fa9c4'], ['grass', '#a9c08d'], ['pitch', '#8db585']]) { q.fillStyle = col; draw(q, kind); }
+  for (const [kind, col] of [['water', '#7fa9c4'], ['gravel', '#b3aca0'], ['grass', '#a9c08d'], ['pitch', '#8db585']]) { q.fillStyle = col; draw(q, kind); }
   strips(false); q.fillStyle = '#ffffff'; draw(q, 'road'); strips(true);
   q.fillStyle = '#b3aca0'; q.beginPath();
   for (const b of m.buildings) if (b.l < 2.2 && b.x !== 2) for (const r of b.r) { r.forEach(([x, z], i) => q[i ? 'lineTo' : 'moveTo'](x - x0, z - z0)); q.closePath(); }

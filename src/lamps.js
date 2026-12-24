@@ -61,9 +61,9 @@ export function lampLight(list, map) {
     }
     free[RAYS] = free[0]; const i0 = Math.max(0, Math.floor((X - FAR - x0) / F)), i1 = Math.min(w - 1, Math.ceil((X + FAR - x0) / F)), j0 = Math.max(0, Math.floor((Z - FAR - z0) / F)), j1 = Math.min(h - 1, Math.ceil((Z + FAR - z0) / F));
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-      const dx = X - (x0 + (i + .5) * F), dz = Z - (z0 + (j + .5) * F), d = Math.hypot(dx, dz); if (d >= FAR) continue;
-      const q = (Math.atan2(-dz, -dx) / (2 * Math.PI) + 1) % 1 * RAYS, r = Math.floor(q), open = free[r] + (free[r + 1] - free[r]) * (q - r), past = Math.max(0, Math.min(1, (d - open - .8) / 1.4)), k = 1 - (d / FAR) ** 2;
-      const e = K.power * (1 + (d / (K.wide ?? K.h)) ** 2) ** -1.45 * k * k * (1 - past); if (e < .002) continue; const o = j * w + i;
+      const dx = X - (x0 + (i + .5) * F), dz = Z - (z0 + (j + .5) * F), d = Math.hypot(dx, dz); if (d >= FAR) continue; const k = 1 - (d / FAR) ** 2, bare = K.power * (1 + (d / (K.wide ?? K.h)) ** 2) ** -1.45 * k * k; if (bare < .002) continue;
+      const q = (Math.atan2(-dz, -dx) / (2 * Math.PI) + 1) % 1 * RAYS, r = Math.floor(q), open = free[r] + (free[r + 1] - free[r]) * (q - r), past = Math.max(0, Math.min(1, (d - open - .8) / 1.4));
+      const e = bare * (1 - past); if (e < .002) continue; const o = j * w + i;
       if (sum[o] && Math.abs(base[o] - l.y) > 2.5) { if (e < sum[o]) continue; sum[o] = sx[o] = sz[o] = best[0].e[o] = best[1].e[o] = 0; }
       if (!sum[o]) base[o] = l.y; sum[o] += e; const lean = e * Math.min(2, d / (K.h * .6)) / (d || 1); sx[o] += dx * lean; sz[o] += dz * lean;
       const [A, B] = best, first = e > A.e[o]; if (first) { B.e[o] = A.e[o]; for (let c = 0; c < 3; c++) B.to[o * 4 + c] = A.to[o * 4 + c]; } const to = first ? A : e > B.e[o] ? B : null;

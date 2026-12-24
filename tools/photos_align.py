@@ -105,9 +105,10 @@ def place(a):
                 q = Photo(i, r['cameras'][s['camera']], R @ spin.T, np.array([c[0] + v[0], high, c[2] + v[1]]), name); q.moved, q.miss, q.share, q.points, q.tall = v, float(d[d < 1].mean()) if (d < 1).any() else 9., float((d < .5).mean()), len(p), tall; out.append(q)
     return out, lost
 def align(town, near=45, say=True):
-    """All photos that have been fetched. A set is placed once and kept, until it, the map or this file changes."""
+    """All photos that have been fetched. A set is placed once and kept, until it, the walls of the map or this file change."""
     with open(__file__, 'rb') as f: code = f.read()
-    with open(MAP, 'rb') as f: code += f.read()
+    with open(MAP) as f: m = json.load(f)
+    code += json.dumps([m['box'], [[b.get(k) for k in 'rlhvfqpgo'] for b in m['buildings']]]).encode()  # its walls, not its colours or shops
     code = hashlib.sha256(code).hexdigest(); sets = [(k, v, near) for k, v in load().items()]; os.makedirs(f'{DIR}/placed', exist_ok=True); known = {}
     for name, want, _ in sets:
         try:

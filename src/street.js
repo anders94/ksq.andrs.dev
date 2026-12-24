@@ -37,6 +37,25 @@ export class Near {
   }
 }
 
+/** The trees further off, in squares: those out of view are not drawn, and only the squares near the player ever change. */
+class Woods {
+  constructor(items, inner, kinds, size = 400) {
+    this.inner = inner; this.meshes = []; const cells = new Map(); for (const t of items) { const k = `${Math.floor(t.x / size)},${Math.floor(t.z / size)}`; cells.has(k) ? cells.get(k).push(t) : cells.set(k, [t]); }
+    this.cells = [...cells.values()].map(list => {
+      const meshes = kinds.map(([g, m, tinted]) => { const i = new THREE.InstancedMesh(g, m, list.length); i.receiveShadow = true; i.userData.tinted = tinted; return i; }), xs = list.map(t => t.x), zs = list.map(t => t.z);
+      const c = { list, meshes, x0: Math.min(...xs), x1: Math.max(...xs), z0: Math.min(...zs), z1: Math.max(...zs) }; this.fill(c, 1e9, 1e9); for (const m of meshes) m.computeBoundingSphere(); this.meshes.push(...meshes); return c;
+    });
+  }
+  fill(c, x, z) {
+    let n = 0; for (const t of c.list) {
+      if (Math.hypot(t.x - x, t.z - z) < this.inner) continue; M.compose(P.set(t.x, t.y, t.z), Q.setFromAxisAngle(UP, -t.dir), S.set(t.s, t.s * t.sy, t.s));
+      for (const m of c.meshes) { m.setMatrixAt(n, M); if (m.userData.tinted) m.setColorAt(n, C.set(t.c)); } n++;
+    }
+    c.whole = n === c.list.length; for (const m of c.meshes) { m.count = n; m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
+  }
+  update(x, z) { for (const c of this.cells) if (!c.whole || Math.hypot(Math.max(c.x0 - x, 0, x - c.x1), Math.max(c.z0 - z, 0, z - c.z1)) < this.inner) this.fill(c, x, z); }
+}
+
 export class Street {
   constructor(map, scene, things) {
     this.map = map; this.group = new THREE.Group(); scene.add(this.group);
@@ -56,7 +75,7 @@ export class Street {
     for (let i = 0; i < map.trees.length; i += 2) trees.push({ x: map.trees[i] / 10, z: map.trees[i + 1] / 10, s: .75 + rand() * .65, sy: .9 + rand() * .3, dir: rand() * 6.28, c: tints[Math.floor(rand() ** 1.2 * 8)], r: .28, y: map.level(map.trees[i] / 10, map.trees[i + 1] / 10) });
     const fine = tree(80, 11), rough = tree(16, 5), bark = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 });
     this.trees = new Near(trees, 110, 500, [[fine.wood, bark, 1], [fine.leaves, leaf, 1, 1]]);
-    this.woods = new Near(trees, 4000, trees.length, [[rough.wood, bark], [rough.leaves, leaf, 0, 1]], 110);
+    this.woods = new Woods(trees, 110, [[rough.wood, bark], [rough.leaves, leaf, 1]]);
 
     // Parked cars, with gaps.
     const cars = KINDS.map(() => []);

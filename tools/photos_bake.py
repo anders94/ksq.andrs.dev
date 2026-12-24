@@ -409,6 +409,11 @@ def join():
     for name in PARTS:
         if not os.path.exists(f'{DIR}/part_{name}.pkl'): print('not baked yet:', name); continue
         with open(f'{DIR}/part_{name}.pkl', 'rb') as f: done += [dict(b, auto=PARTS[name][6]) for b in pickle.load(f)]
+    # A larger map numbers its buildings anew.
+    key = lambda w: (*np.round(w['a'], 1), *np.round(w['b'], 1)); now = {key(w): w['building'] for w in Town().walls()}; there = [b for b in done if key(b['wall']) in now]
+    if len(there) < len(done): print(len(done) - len(there), 'walls are no longer on the map')
+    done = there
+    for b in done: b['building'] = b['wall']['building'] = now[key(b['wall'])]
     once = {}  # a wall may be in two parts: once is enough, and one picked by eye comes first
     for b in sorted(done, key=lambda b: (b['im'] is None, b['auto'])):
         if not told(b['wall']).get('skip'): once.setdefault((*np.round(b['wall']['a'], 1), *np.round(b['wall']['b'], 1)), b)
