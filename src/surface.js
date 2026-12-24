@@ -102,7 +102,7 @@ export class Mirror {
 /** A soft dark patch, for under cars. */
 export function blob(l, w) {
   const g = new THREE.PlaneGeometry(l, w).rotateX(-Math.PI / 2).translate(0, .02, 0), m = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -12,
-    vertexShader: 'varying vec2 p; void main(){ p = uv * 2. - 1.; gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.); }',
-    fragmentShader: 'varying vec2 p; void main(){ vec2 q = max(abs(p) - vec2(.62, .4), 0.) / vec2(.38, .6); gl_FragColor = vec4(0., 0., 0., .62 * (1. - smoothstep(0., 1., length(q)))); }' });
+    vertexShader: 'varying vec2 p; varying float far; void main(){ p = uv * 2. - 1.; vec4 v = modelViewMatrix * instanceMatrix * vec4(position, 1.); far = -v.z; gl_Position = projectionMatrix * v; }',
+    fragmentShader: 'varying vec2 p; varying float far; void main(){ vec2 q = max(abs(p) - vec2(.62, .4), 0.) / vec2(.38, .6); gl_FragColor = vec4(0., 0., 0., .62 * (1. - smoothstep(0., 1., length(q))) * (1. - smoothstep(1100., 1700., far))); }' });
   return [g, m];
 }

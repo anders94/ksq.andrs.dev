@@ -62,11 +62,11 @@ export class Sky {
     this.scene.add(this.dome); this.scene.environment = this.env.texture; this.scene.environmentIntensity = .68;
     return t;
   }
-  follow(p, height) {
+  follow(p, height, veil = 0) { // veil: how much thicker the haze is, on the way down from the clouds
     // Shadows move in whole steps of the shadow picture, or their edges would crawl.
     const step = 190 / 2048 * 8, x = Math.round(p.x / step) * step, z = Math.round(p.z / step) * step;
     this.sun.target.position.set(x, 0, z);
     this.sun.position.set(x, 0, z).addScaledVector(this.dir, 420);
-    this.scene.fog.density = THREE.MathUtils.lerp(.00095, .00016, Math.min(1, height / 500));
+    this.scene.fog.density = THREE.MathUtils.lerp(.00095, .00016, Math.min(1, height / 500)) + veil;
   }
 }

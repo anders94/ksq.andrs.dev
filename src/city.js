@@ -147,13 +147,13 @@ export function ground(map) {
   out.add(decky, squares(railings(map)));
 
   // The land past the edge of the map.
-  const rest = new THREE.Mesh(new THREE.CircleGeometry(9000, 48).rotateX(-Math.PI / 2), out.userData.haze = new THREE.MeshBasicMaterial({ fog: false }));
+  const rest = new THREE.Mesh(new THREE.CircleGeometry(9000, 48).rotateX(-Math.PI / 2), out.userData.haze = new THREE.MeshBasicMaterial({ fog: false, toneMapped: false }));
   rest.position.y = WATER - 1.5; out.add(rest);
   // Seen from above, the edges of the map go under in mist.
   const [x0, z0, x1, z1] = map.box, X = (x0 + x1) / 2, Z = (z0 + z1) / 2, w = (x1 - x0) / 2, d = (z1 - z0) / 2;
   const mist = out.userData.mist = new THREE.Mesh(new THREE.PlaneGeometry(6000, 6000).rotateX(-Math.PI / 2).translate(X, 26, Z), new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { col: { value: out.userData.haze.color }, size: { value: new THREE.Vector2(w, d) }, mid: { value: new THREE.Vector2(X, Z) } },
     vertexShader: 'varying vec2 p; uniform vec2 mid; void main(){ p = position.xz - mid; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
-    fragmentShader: `varying vec2 p; uniform vec2 size; uniform vec3 col; ${NOISE} void main(){ vec2 e = size - abs(p); float a = min(e.x, e.y) + (vn(p * .012) - .5) * 110.; gl_FragColor = vec4(col, 1. - smoothstep(10., 210., a));\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}` }));
+    fragmentShader: `varying vec2 p; uniform vec2 size; uniform vec3 col; ${NOISE} void main(){ vec2 e = size - abs(p); float a = min(e.x, e.y) + (vn(p * .012) - .5) * 110.; gl_FragColor = vec4(col, 1. - smoothstep(10., 210., a)); // the same colour as the haze, which no tone curve touches\n#include <colorspace_fragment>\n}` }));
   mist.renderOrder = 5; out.add(mist);
   return out;
 }

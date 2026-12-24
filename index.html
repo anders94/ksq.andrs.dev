@@ -22,7 +22,37 @@
   <a id="photos" href="https://www.mapillary.com" target="_blank" rel="noopener" title="Street photos from Mapillary contributors, CC BY-SA" hidden><img src="/photos/mapillary.svg" alt="" width="18" height="18">Photos: Mapillary</a>
   <div id="toast" role="status"></div>
 </div>
-<div id="cover" role="status"><span>Building the streets</span></div>
+<div id="cover">
+  <div class="clouds deep" aria-hidden="true"><canvas></canvas></div>
+  <div class="birds" aria-hidden="true"><div><i></i><i></i><i></i><i></i><i></i></div><div><i></i><i></i><i></i></div></div>
+  <div class="clouds high" aria-hidden="true"><canvas></canvas></div>
+  <div id="sign">Kendall Square / MIT</div>
+  <div id="wait"><div class="line" aria-hidden="true"><b></b><b></b><b></b><b></b><b></b><s></s></div><span role="status">Above the clouds</span></div>
+</div>
+<script>
+// The clouds seen from above, drawn here so that they are there before the game's own code has arrived.
+(() => {
+  const N = 512, ease = t => t * t * t * (t * (t * 6 - 15) + 10); let seed = 7; const rand = () => { seed = Math.imul(seed ^ seed >>> 15, 0x2c1b3c6d) + 0x9e3779b9 | 0; return ((seed ^ seed >>> 13) >>> 0) / 4294967296; };
+  // Smooth noise, n lumps across, that joins up with itself at the edges.
+  const noise = n => {
+    const gx = new Float32Array(n * n), gy = new Float32Array(n * n); for (let i = 0; i < n * n; i++) { const a = rand() * 6.2832; gx[i] = Math.cos(a); gy[i] = Math.sin(a); }
+    return (x, y) => { x *= n; y *= n; const i = Math.floor(x), j = Math.floor(y), u = x - i, v = y - j, i0 = (i % n + n) % n, i1 = (i0 + 1) % n, j0 = (j % n + n) % n * n, j1 = (j0 / n + 1) % n * n, p = ease(u), q = ease(v), a = gx[j0 + i0] * u + gy[j0 + i0] * v, b = gx[j0 + i1] * (u - 1) + gy[j0 + i1] * v, c = gx[j1 + i0] * u + gy[j1 + i0] * (v - 1), d = gx[j1 + i1] * (u - 1) + gy[j1 + i1] * (v - 1); return a + (b - a) * p + (c + (d - c) * p - a - (b - a) * p) * q; };
+  };
+  document.querySelectorAll('#cover canvas').forEach((c, high) => {
+    const f = new Float32Array(N * N), wx = noise(4), wy = noise(4), big = noise(high ? 3 : 4), mid = noise(high ? 6 : 9), puffs = [18, 37, 75, 149].map(noise);
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const X = x / N, Y = y / N, u = X + wx(X, Y) * .07, v = Y + wy(X, Y) * .07; let h = big(u, v) * .75 + mid(u, v) * .5, a = .3; // where they lie, then their round heads
+      for (const p of puffs) { h += a * (.28 - Math.abs(p(u, v))); a *= .55; } f[y * N + x] = h;
+    }
+    const tile = document.createElement('canvas'); tile.width = tile.height = N; const t = tile.getContext('2d'), im = t.createImageData(N, N), from = high ? .16 : -.12, wide = high ? .34 : .3;
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const at = (X, Y) => f[(Y + N) % N * N + (X + N) % N], h = f[y * N + x], lit = Math.max(0, Math.min(1, .66 + (h - at(x - 3, y - 3)) * 1.9 + (h - at(x - 10, y - 10)) * .8)), a = ease(Math.max(0, Math.min(1, (h - from) / wide))), i = (y * N + x) * 4;
+      im.data[i] = 172 + 83 * lit; im.data[i + 1] = 188 + 66 * lit; im.data[i + 2] = 205 + 48 * lit; im.data[i + 3] = a * (high ? 190 : 250);
+    }
+    t.putImageData(im, 0, 0); c.width = c.height = N * 2; const d = c.getContext('2d'); for (const x of [0, N]) for (const y of [0, N]) d.drawImage(tile, x, y);
+  });
+})();
+</script>
 <dialog id="credits">
   <h2>Credits</h2>
   <p>Streets, shops, building parts, trees, signals, docks, and some benches, bins and hydrants: © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>, ODbL 1.0. The map file made from it for this game is offered under the same licence.</p>

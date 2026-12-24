@@ -16,27 +16,29 @@ import { loadPhotos, Photos } from './photos.js';
 import { Sound } from './sound.js';
 
 const $ = s => document.querySelector(s), canvas = $('#view'), touch = matchMedia('(pointer: coarse)').matches, still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const breath = () => new Promise(r => setTimeout(r));
+/** Lets the page show how far things are before the next long piece of work; a page in the background draws nothing, so don't wait for that. */
+const breath = (at, what) => { if (what) { $('#wait .line').style.setProperty('--at', at); $('#wait span').textContent = what; } return new Promise(r => { const go = () => { clearTimeout(late); setTimeout(r); }, late = setTimeout(go, 120); requestAnimationFrame(() => requestAnimationFrame(go)); }); };
 
 async function begin() {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap; renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  const wait = loadPhotos(), stuff = loadThings(), scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(62, 1, .06, 9000), map = await loadMap(stuff.then(t => t?.pads ?? [])), things = await stuff, photos = new Photos(await wait, map, scene, renderer, touch); await breath();
-  surfaces(map); await breath(); const sky = new Sky(renderer, scene), mirror = new Mirror(renderer, scene, touch ? 128 : 256); const land_ = ground(map), haze = () => land_.userData.haze.color.copy(scene.fog.color); haze(); scene.add(land_, water(map), paint(map)); const bridges = new Bridges(map, scene, land_.userData.mat); await breath();
-  const town = buildings(map); scene.add(town, landmarks(map, town.userData.mat)); await breath();
+  const wait = loadPhotos(), stuff = loadThings(), scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(62, 1, .06, 9000), map = await loadMap(stuff.then(t => t?.pads ?? [])), things = await stuff, photos = new Photos(await wait, map, scene, renderer, touch); await breath(1, 'Laying out the streets');
+  surfaces(map); await breath(); const sky = new Sky(renderer, scene), mirror = new Mirror(renderer, scene, touch ? 128 : 256); const land_ = ground(map), haze = () => land_.userData.haze.color.copy(scene.fog.color); haze(); scene.add(land_, water(map), paint(map)); const bridges = new Bridges(map, scene, land_.userData.mat); await breath(2, 'Putting up the buildings');
+  const town = buildings(map); scene.add(town, landmarks(map, town.userData.mat)); await breath(3, 'Planting the trees');
   const street = new Street(map, scene, things), traffic = new Traffic(map, street, scene, touch ? 34 : 64, touch ? 70 : 140, touch ? 14 : 28), bike = new Bike(map, scene), sound = new Sound(); const shops = new Shops(map, scene, town.userData.mat, street); street.posts = [...bridges.posts, ...shops.posts]; new Things(things, map, scene, street, touch); lit(scene); const shadows = new Shadows(renderer, street, traffic, bike, touch);
 
+  await breath(4, 'Coming down');
   photos.credit($('#photos'), $('#sources'));
   // ---------------------------------------------------------------- state
-  let mode = 'map', t = 0, fly = null, name = '', toastTimer; const keys = new Set(), eye = { x: 60, z: 140, far: 1250, turn: -.35, tip: .82 }, been = new Set(JSON.parse(localStorage.getItem('been') ?? '[]')), hold = { on: false, x: 0, y: 0 }, stick = { go: 0, turn: 0 };
+  let mode = 'map', t = 0, fly = null, down = null, name = '', toastTimer; const keys = new Set(), eye = { x: 60, z: 140, far: 1250, turn: -.35, tip: .82 }, been = new Set(JSON.parse(localStorage.getItem('been') ?? '[]')), hold = { on: false, x: 0, y: 0 }, stick = { go: 0, turn: 0 };
   const toast = (s, ms = 3500) => { const e = $('#toast'); e.textContent = s; e.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => e.classList.remove('on'), ms); };
   $('#how').textContent = touch ? 'Choose a place, or tap anywhere. Pinch to come closer, drag to move.' : 'Choose a place, or click anywhere. Scroll to come closer, drag to move.';
-  const show = m => { mode = m; document.body.classList.toggle('map', m === 'map'); document.body.classList.toggle('ride', m !== 'map'); };
+  const show = m => { mode = m; document.body.classList.toggle('map', over()); document.body.classList.toggle('ride', !over()); document.body.classList.toggle('above', m === 'above'); }, over = () => mode === 'map' || mode === 'above'; // above: still coming down from the clouds
 
   const labels = map.places.map(p => { const b = document.createElement('button'); b.textContent = p.name; b.title = p.note; b.classList.toggle('been', been.has(p.name)); b.onclick = () => land(p.rx, p.rz, p.dir, p); $('#labels').append(b); return { p, b, w: 0 }; });
 
-  const overlook = () => { // where the camera is, looking down at the map
-    const y = Math.sin(eye.tip) * eye.far, r = Math.cos(eye.tip) * eye.far; camera.up.set(0, 1, 0); camera.position.set(eye.x + Math.sin(eye.turn) * r, y, eye.z + Math.cos(eye.turn) * r); camera.lookAt(eye.x, 0, eye.z);
+  const overlook = (far = eye.far, tip = eye.tip) => { // where the camera is, looking down at the map
+    const y = Math.sin(tip) * far, r = Math.cos(tip) * far; camera.up.set(0, 1, 0); camera.position.set(eye.x + Math.sin(eye.turn) * r, y, eye.z + Math.cos(eye.turn) * r); camera.lookAt(eye.x, 0, eye.z);
   };
   const pose = () => ({ p: camera.position.clone(), q: camera.quaternion.clone() });
   function land(x, z, dir, place) {
@@ -60,6 +62,7 @@ async function begin() {
   const does = { KeyM: 'map', KeyC: 'view', KeyT: 'time', KeyQ: 'bell', Space: 'hop', KeyN: 'sound', KeyH: 'hide' };
   addEventListener('keydown', e => {
     if (e.metaKey || e.ctrlKey || e.altKey || $('#credits').open || (e.target.tagName === 'BUTTON' && (e.code === 'Space' || e.code === 'Enter'))) return;
+    if (mode === 'above') return;
     keys.add(e.code); if (does[e.code] && !e.repeat) act[does[e.code]](); if (/^(Arrow|Space)/.test(e.code)) e.preventDefault();
   });
   addEventListener('keyup', e => keys.delete(e.code)); addEventListener('blur', () => { keys.clear(); hold.on = false; });
@@ -112,19 +115,22 @@ async function begin() {
       const n = map.nearest(bike.at.x, bike.at.z, 28, bike.y)?.edge.name ?? ''; if (n && n !== name) $('#street').textContent = name = n;
       for (const p of map.places) if (Math.hypot(p.x - bike.at.x, p.z - bike.at.z) < 55 && arrive(p)) toast(`${p.name}\n${p.note}\n${been.size} of ${map.places.length} places`, 4500);
     }
-    if (mode !== 'map') { me.x = bike.at.x; me.z = bike.at.z; for (const c of traffic.update(me, dt)) sound.honk(Math.hypot(c.x - me.x, c.z - me.z)); }
+    if (!over()) { me.x = bike.at.x; me.z = bike.at.z; for (const c of traffic.update(me, dt)) sound.honk(Math.hypot(c.x - me.x, c.z - me.z)); }
   }
   function draw(dt) {
-    bike.pose(t, shared.uNight.value); bike.group.visible = mode !== 'map'; land_.userData.mist.visible = camera.position.y > 60; town.userData.skyline.visible = camera.position.y < 200;
-    if (fly) {
+    bike.pose(t, shared.uNight.value); bike.group.visible = !over(); let veil = 0; land_.userData.mist.visible = camera.position.y > 60; town.userData.skyline.visible = camera.position.y < 200;
+    if (down) { // out of the clouds, looking straight down at first; a click or a key hurries it along
+      down.t = Math.min(1, down.t + dt / 5.5 * (down.fast ? 5 : 1)); const k = 1 - (1 - down.t) ** 2.6, far = eye.far * (4.4 ** (1 - k)), q = Math.max(0, down.t - .25) / .75; overlook(far, THREE.MathUtils.lerp(1.5, eye.tip, k * k * (3 - 2 * k))); veil = 2.9 * (1 - q) ** 2.2 / far;
+      if (down.t >= 1) { down = null; show('map'); $('#cover').classList.add('gone'); }
+    } else if (fly) {
       fly.t = Math.min(1, fly.t + dt / fly.len); const k = fly.t * fly.t * (3 - 2 * fly.t), drop = fly.up ? k * k : 1 - (1 - k) ** 2.2; camera.position.lerpVectors(fly.a.p, fly.b.p, k); camera.position.y = THREE.MathUtils.lerp(fly.a.p.y, fly.b.p.y, drop); camera.quaternion.slerpQuaternions(fly.a.q, fly.b.q, fly.up ? k : k * k);
       if (fly.t >= 1) { const f = fly.then; fly = null; f(); }
     } else if (mode === 'map') { const s = eye.far * dt * .7; if (keys.has('ArrowLeft') || keys.has('KeyA')) eye.x -= s; if (keys.has('ArrowRight') || keys.has('KeyD')) eye.x += s; if (keys.has('ArrowUp') || keys.has('KeyW')) eye.z -= s; if (keys.has('ArrowDown') || keys.has('KeyS')) eye.z += s; bound(); overlook(); }
     else bike.see(camera, t);
-    const close = mode !== 'map', at = close ? bike.at : v.set(eye.x, 0, eye.z).clone(); photos.update(at, close); street.update(at, t, dt); bridges.update(dt, at);
+    const close = !over(), at = close ? bike.at : v.set(eye.x, 0, eye.z).clone(); photos.update(at, close); street.update(at, t, dt); bridges.update(dt, at);
     const near = camera.position.y > 60 ? 4 : .06; if (camera.near !== near) { camera.near = near; camera.updateProjectionMatrix(); }
     const reach = close ? 95 : Math.min(900, eye.far * .75), sc = sky.sun.shadow.camera; if (Math.abs(sc.right - reach) > reach * .1) { sc.left = sc.bottom = -reach; sc.right = sc.top = reach; sc.updateProjectionMatrix(); }
-    sky.follow(at, camera.position.y); mirror.update(at, close ? bike.y : 0, dt, [bike.group], mode === 'ride' && ratio > .85); camera.updateMatrixWorld(); shadows.update(camera, close); renderer.render(scene, camera); if (mode === 'map') tags(); else if (count++ % 3 === 0) little();
+    sky.follow(at, camera.position.y, veil); mirror.update(at, close ? bike.y : 0, dt, [bike.group], mode === 'ride' && ratio > .85); camera.updateMatrixWorld(); shadows.update(camera, close); renderer.render(scene, camera); if (over()) tags(); else if (count++ % 3 === 0) little();
   }
 
   let last = performance.now();
@@ -133,8 +139,12 @@ async function begin() {
     // If the pictures come too slowly for a while, make them a little coarser.
     if (real < .25) { slow = slow * .97 + real * .03; if (slow > .026 && ratio > .8 && now > 6000) { ratio = Math.max(.8, ratio * .85); size(); slow = .016; } }
   };
-  show('map'); overlook(); street.update(new THREE.Vector3(eye.x, 0, eye.z), 0, 0, true); draw(0); $('#cover').classList.add('gone');
+  // The first pictures are slow, as the graphics card gets everything ready: they are made behind the clouds, and only then does it go down.
+  const hurry = () => { if (down) { down.fast = true; $('#cover').classList.add('gone'); } };
+  if (still) { show('map'); overlook(); } else { show('above'); down = { t: 0 }; }
+  street.update(new THREE.Vector3(eye.x, 0, eye.z), 0, 0, true); for (let i = 0; i < 3; i++) { draw(0); await breath(); }
+  $('#cover').classList.add(still ? 'gone' : 'down'); addEventListener('pointerdown', hurry); addEventListener('keydown', hurry); last = performance.now();
   renderer.setAnimationLoop(frame);
   if (import.meta.env.DEV) window.game = { shadows, photos, shops, mirror, map, bridges, bike, sky, traffic, street, eye, camera, renderer, scene, keys, act, land, step, draw, get mode() { return mode; } };
 }
-begin().catch(e => { console.error(e); $('#cover span').textContent = navigator.onLine === false ? 'You seem to be offline.' : `The streets could not be built: ${e.message}`; });
+begin().catch(e => { console.error(e); $('#wait').classList.add('failed'); $('#wait span').textContent = navigator.onLine === false ? 'You seem to be offline.' : `The streets could not be built: ${e.message}`; });
